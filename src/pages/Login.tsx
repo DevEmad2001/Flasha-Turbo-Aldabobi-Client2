@@ -1,0 +1,142 @@
+import { useState } from "react";
+import { useNavigate, useLocation } from "react-router-dom";
+import { useLanguage } from "@/contexts/LanguageContext";
+import { useAuth } from "@/contexts/AuthContext";
+import { loginUser } from "@/api/auth";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { LogIn, User, Lock, Eye, EyeOff, Loader2 } from "lucide-react";
+import { LanguageToggle } from "@/components/LanguageToggle";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import mqLogo from "@/assets/mq-logo.png";
+import { toast } from "sonner";
+
+const Login = () => {
+  const { t, isRTL } = useLanguage();
+  const { login } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [showPassword, setShowPassword] = useState(false);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+
+  // Get the redirect path from location state or default to /
+  const from = location.state?.from?.pathname || "/";
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    
+    try {
+      const userData = await loginUser(username, password);
+      login(userData);
+      toast.success(t("تم تسجيل الدخول بنجاح", "Logged in successfully"));
+      navigate(from, { replace: true });
+    } catch (error: any) {
+      toast.error(t("فشل تسجيل الدخول", "Login failed") + ": " + (error.message || "Unknown error"));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div 
+      className="flex min-h-dvh w-full max-w-full items-center justify-center bg-gradient-to-br from-background via-background to-primary/5 p-3 sm:p-4"
+      dir={isRTL ? "rtl" : "ltr"}
+    >
+      {/* Background decorations */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        <div className="absolute -top-40 -right-40 w-80 h-80 bg-primary/10 rounded-full blur-3xl animate-pulse-soft" />
+        <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-accent/10 rounded-full blur-3xl animate-pulse-soft animation-delay-200" />
+      </div>
+
+      {/* Theme and Language toggles */}
+      <div className="absolute top-4 left-4 flex gap-2">
+        <ThemeToggle />
+        <LanguageToggle />
+      </div>
+
+      <Card className="w-full max-w-md glass-card animate-scale-in relative z-10">
+        <CardHeader className="text-center space-y-4">
+          <div className="flex justify-center">
+            <img 
+              src={mqLogo} 
+              alt="MQ Logo" 
+              className="h-20 w-20 object-contain animate-bounce-soft"
+            />
+          </div>
+          <CardTitle className="text-2xl font-bold gradient-text">
+            {t("تسجيل الدخول", "Login")}
+          </CardTitle>
+          <CardDescription className="text-muted-foreground">
+            {t("أدخل بياناتك للوصول إلى حسابك", "Enter your credentials to access your account")}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleLogin} className="space-y-6">
+            <div className="space-y-2">
+              <Label htmlFor="username" className="flex items-center gap-2">
+                <User size={16} className="text-primary" />
+                {t("اسم المستخدم", "Username")}
+              </Label>
+              <Input
+                id="username"
+                type="text"
+                placeholder={t("أدخل اسم المستخدم", "Enter your username")}
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="input-modern"
+                required
+                disabled={isLoading}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="password" className="flex items-center gap-2">
+                <Lock size={16} className="text-primary" />
+                {t("كلمة المرور", "Password")}
+              </Label>
+              <div className="relative">
+                <Input
+                  id="password"
+                  type={showPassword ? "text" : "password"}
+                  placeholder={t("أدخل كلمة المرور", "Enter your password")}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="input-modern"
+                  required
+                  disabled={isLoading}
+                />
+                <div
+                  role="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className={`absolute top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors cursor-pointer ${isRTL ? "left-3" : "right-3"}`}
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </div>
+              </div>
+            </div>
+
+            <Button type="submit" className="w-full btn-primary group" disabled={isLoading}>
+              {isLoading ? (
+                <Loader2 size={18} className="animate-spin" />
+              ) : (
+                <>
+                  <LogIn size={18} className="transition-transform group-hover:scale-110" />
+                  <span className={isRTL ? "mr-2" : "ml-2"}>
+                    {t("دخول", "Login")}
+                  </span>
+                </>
+              )}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+  );
+};
+
+export default Login;

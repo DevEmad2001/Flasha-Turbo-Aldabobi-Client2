@@ -1,0 +1,29 @@
+{
+  "name": "mq-backend",
+  "version": "1.0.0",
+  "description": "Backend for MQ Project",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "migrate:sqlite-to-pg": "node migrate_sqlite_to_neon.js",
+    "migrate:sqlitecloud-to-sqlserver": "node migrate_sqlitecloud_to_sqlserver.js",
+    "migrate:pg-to-sqlserver": "node migrate_postgres_to_sqlserver.js",
+    "db:reset-admin": "node sql_reset_init_admin.js",
+    "db:reset-admin:yes": "node sql_reset_init_admin.js --yes",
+    "db:check-reissue-cols": "node sql_check_sales_reissue_columns.js"
+  },
+  "dependencies": {
+    "@sqlitecloud/drivers": "^1.0.739",
+    "body-parser": "^1.20.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.18.2",
+    "mssql": "^9.3.0",
+    "pg": "^8.20.0",
+    "sqlite3": "^5.1.7"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.3"
+  }
+}
