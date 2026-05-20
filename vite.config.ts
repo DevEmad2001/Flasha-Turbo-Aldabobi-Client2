@@ -7,11 +7,7 @@ import { VitePWA } from "vite-plugin-pwa";
 
 // Hosts allowed when dev/preview is accessed by hostname (PWA / reverse-proxy checks).
 const pwaAllowedHosts = [
-  "wei-noncontemptible-bridger.ngrok-free.dev",
-  "f119-2a01-9700-3fa2-3b00-80fb-e7d5-d076-8c54.ngrok-free.app",
-  "mq-erp.com",
-  "www.mq-erp.com",
-  "194.163.157.119",
+  "productflasha.onrender.com",
 ];
 
 let mqBuildStamp = "";
