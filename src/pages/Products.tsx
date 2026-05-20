@@ -432,7 +432,7 @@ export default function Products() {
       doc.setTextColor(30, 41, 59);
       doc.setFontSize(32);
       doc.setFont('Tajawal', 'bold');
-      doc.text('MQ', pageWidth / 2, 22, { align: 'center' });
+      doc.text('FLASHA', pageWidth / 2, 22, { align: 'center' });
       
       doc.setFontSize(12);
       doc.setFont('Tajawal', 'normal');
@@ -536,7 +536,7 @@ export default function Products() {
           doc.setFontSize(8);
           doc.setTextColor(148, 163, 184);
           doc.setFont('Tajawal', 'normal');
-          doc.text('MQ Inventory Management System', pageWidth / 2, pageHeight - 8, { align: 'center' });
+          doc.text('FLASHA Inventory Management System', pageWidth / 2, pageHeight - 8, { align: 'center' });
           doc.text(`Page ${data.pageNumber}`, pageWidth - horizontalMargin, pageHeight - 8, { align: 'right' });
         },
         margin: { left: horizontalMargin, right: horizontalMargin, top: 52, bottom: 18 },

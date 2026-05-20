@@ -79,7 +79,7 @@ export function printPosSaleReceipt(data: Sale, language: "ar" | "en"): void {
   <div class="box">
     <div class="head">
       <h1>${escHtml(title)}</h1>
-      <div style="opacity:.85;font-size:13px;">MQ</div>
+      <div style="opacity:.85;font-size:13px;">FLASHA</div>
     </div>
     <div class="body">
       <h2 style="font-size:16px;margin:0 0 8px;">${escHtml(productsTitle)}</h2>

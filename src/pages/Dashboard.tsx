@@ -242,7 +242,7 @@ export default function Dashboard() {
                 {t("لوحة التحكم", "Dashboard")}
               </h1>
               <p className="text-xs sm:text-sm text-muted-foreground mt-0.5 sm:mt-1 animate-slide-in-right animation-delay-100">
-                {t("مرحباً بك في نظام MQ لإدارة المخزون", "Welcome to MQ Inventory Management System")}
+                {t("مرحباً بك في نظام FLASHA لإدارة المخزون", "Welcome to FLASHA Inventory Management System")}
               </p>
             </div>
           </div>

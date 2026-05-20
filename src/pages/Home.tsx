@@ -4,7 +4,7 @@ import { LayoutDashboard, Package, LogOut, Users, ShoppingCart, ScanLine, ArrowL
 import { Card, CardContent } from "@/components/ui/card";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
-import mqLogo from "@/assets/mq-logo.png";
+import flashaLogo from "@/assets/flasha-logo.svg";
 
 type HomePageCard = {
   nameAr: string;
@@ -193,8 +193,8 @@ export default function Home() {
               
               {/* Logo Image */}
               <img 
-                src={mqLogo} 
-                alt="MQ Logo" 
+                src={flashaLogo} 
+                alt="FLASHA Logo" 
                 className="relative z-10 h-40 w-40 object-contain drop-shadow-[0_0_30px_rgba(255,200,0,0.5)] animate-float transition-transform duration-500 hover:scale-110"
               />
               

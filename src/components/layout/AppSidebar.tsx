@@ -35,7 +35,7 @@ import { cn } from "@/lib/utils";
 import { useSidebarContext } from "@/contexts/SidebarContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
-import mqLogo from "@/assets/mq-logo.png";
+import flashaLogo from "@/assets/flasha-logo.svg";
 
 type MenuItem = {
   titleAr: string;
@@ -165,8 +165,8 @@ export function AppSidebar() {
               )}
             >
               <img
-                src={mqLogo}
-                alt="MQ Logo"
+                src={flashaLogo}
+                alt="FLASHA Logo"
                 className={cn(
                   "transition-all duration-500 object-contain",
                   isCollapsed ? "lg:h-10 lg:w-10 h-14 w-14" : "h-14 w-14",
@@ -306,7 +306,7 @@ export function AppSidebar() {
               isCollapsed && "lg:px-2",
             )}
           >
-            {isCollapsed ? <span className="hidden lg:block">©</span> : <p>© 2026 MQ ERP</p>}
+            {isCollapsed ? <span className="hidden lg:block">©</span> : <p>© 2026 FLASHA ERP</p>}
           </div>
         </div>
       </aside>

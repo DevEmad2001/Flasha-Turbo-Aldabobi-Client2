@@ -10,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { LogIn, User, Lock, Eye, EyeOff, Loader2 } from "lucide-react";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import mqLogo from "@/assets/mq-logo.png";
+import flashaLogo from "@/assets/flasha-logo.svg";
 import { toast } from "sonner";
 
 const Login = () => {
@@ -63,8 +63,8 @@ const Login = () => {
         <CardHeader className="text-center space-y-4">
           <div className="flex justify-center">
             <img 
-              src={mqLogo} 
-              alt="MQ Logo" 
+              src={flashaLogo} 
+              alt="FLASHA Logo" 
               className="h-20 w-20 object-contain animate-bounce-soft"
             />
           </div>

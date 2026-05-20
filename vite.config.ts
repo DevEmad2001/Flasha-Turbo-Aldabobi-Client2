@@ -10,7 +10,7 @@ const pwaAllowedHosts = [
   "productflasha.onrender.com",
 ];
 
-let mqBuildStamp = "";
+let flashaBuildStamp = "";
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
@@ -33,12 +33,9 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     {
-      name: "mq-build-stamp",
-      buildStart() {
-        mqBuildStamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-      },
+      name: "flasha-build-stamp",
       transformIndexHtml(html: string) {
-        return html.replace(/%VITE_BUILD_STAMP%/g, mqBuildStamp || "dev");
+        return html.replace(/%VITE_BUILD_STAMP%/g, flashaBuildStamp || "dev");
       },
     },
     react(),
@@ -51,15 +48,15 @@ export default defineConfig(({ mode }) => ({
       includeAssets: [
         "favicon.ico",
         "robots.txt",
-        "mq-logo.png",
-        "mq-logo-white.png",
+        "flasha-logo.svg",
+        "flasha-icon.svg",
         "placeholder.svg",
       ],
       manifest: {
         id: "/",
-        name: "MQ - نظام إدارة المخزون",
-        short_name: "MQ",
-        description: "نظام MQ ERP لإدارة المخزون والمبيعات والموظفين",
+        name: "FLASHA - نظام إدارة المخزون",
+        short_name: "FLASHA",
+        description: "نظام FLASHA ERP لإدارة المخزون والمبيعات والموظفين",
         theme_color: "#3b82f6",
         background_color: "#f4f6fb",
         display: "standalone",
@@ -70,21 +67,21 @@ export default defineConfig(({ mode }) => ({
         orientation: "any",
         icons: [
           {
-            src: "/mq-logo.png",
+            src: "/flasha-icon.svg",
             sizes: "192x192",
-            type: "image/png",
+            type: "image/svg+xml",
             purpose: "any",
           },
           {
-            src: "/mq-logo.png",
+            src: "/flasha-icon.svg",
             sizes: "512x512",
-            type: "image/png",
+            type: "image/svg+xml",
             purpose: "any",
           },
           {
-            src: "/mq-logo-white.png",
+            src: "/flasha-icon.svg",
             sizes: "192x192",
-            type: "image/png",
+            type: "image/svg+xml",
             purpose: "maskable",
           },
         ],

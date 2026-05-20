@@ -9,7 +9,7 @@ export const getApiBaseUrl = (): string => {
   if (typeof window !== 'undefined' && window.location.hostname === 'localhost') {
     return 'http://localhost:3001';
   }
-  // 3. Production / PWA / LAN: same origin (Nginx + mq-web proxy /api → API)
+  // 3. Production / PWA / LAN: same origin (Nginx + flasha-web proxy /api → API)
   return '/api';
 };
 

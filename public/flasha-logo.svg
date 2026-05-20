@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 600" width="500" height="600">
+  <defs>
+    <linearGradient id="silverBody" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#E0E0E0"/>
+      <stop offset="20%" stop-color="#F5F5F5"/>
+      <stop offset="40%" stop-color="#D0D0D0"/>
+      <stop offset="60%" stop-color="#E8E8E8"/>
+      <stop offset="80%" stop-color="#B8B8B8"/>
+      <stop offset="100%" stop-color="#A0A0A0"/>
+    </linearGradient>
+    <linearGradient id="silverBorder" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F0F0F0"/>
+      <stop offset="25%" stop-color="#C0C0C0"/>
+      <stop offset="50%" stop-color="#E8E8E8"/>
+      <stop offset="75%" stop-color="#A8A8A8"/>
+      <stop offset="100%" stop-color="#D0D0D0"/>
+    </linearGradient>
+    <linearGradient id="connectorGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#C0C0C0"/>
+      <stop offset="30%" stop-color="#E8E8E8"/>
+      <stop offset="50%" stop-color="#F5F5F5"/>
+      <stop offset="70%" stop-color="#D0D0D0"/>
+      <stop offset="100%" stop-color="#A8A8A8"/>
+    </linearGradient>
+    <radialGradient id="blueGlow" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#64B5F6"/>
+      <stop offset="40%" stop-color="#2196F3"/>
+      <stop offset="80%" stop-color="#1976D2"/>
+      <stop offset="100%" stop-color="#0D47A1"/>
+    </radialGradient>
+    <linearGradient id="blueOverlay" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.15)"/>
+      <stop offset="50%" stop-color="rgba(255,255,255,0)"/>
+      <stop offset="100%" stop-color="rgba(0,0,0,0.1)"/>
+    </linearGradient>
+    <filter id="glowFilter" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="textShadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#000000" flood-opacity="0.35"/>
+    </filter>
+    <linearGradient id="textGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D0D0D0"/>
+    </linearGradient>
+    <linearGradient id="bodyShine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="rgba(255,255,255,0)"/>
+      <stop offset="25%" stop-color="rgba(255,255,255,0.12)"/>
+      <stop offset="50%" stop-color="rgba(255,255,255,0)"/>
+      <stop offset="75%" stop-color="rgba(255,255,255,0.05)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0)"/>
+    </linearGradient>
+    <linearGradient id="orangeAccent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF9100"/>
+      <stop offset="50%" stop-color="#FF6D00"/>
+      <stop offset="100%" stop-color="#E65100"/>
+    </linearGradient>
+    <linearGradient id="subtitleLine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="rgba(59,130,246,0)"/>
+      <stop offset="50%" stop-color="rgba(59,130,246,0.5)"/>
+      <stop offset="100%" stop-color="rgba(59,130,246,0)"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Subtle backdrop circle -->
+  <circle cx="250" cy="195" r="130" fill="#F0F2F8" opacity="0.4"/>
+
+  <!-- USB Drive Icon Group -->
+  <g transform="translate(250, 180) rotate(13)">
+
+    <!-- USB Connector outer body -->
+    <rect x="-32" y="-68" width="64" height="36" rx="4" fill="url(#connectorGrad)" stroke="#888" stroke-width="1.5"/>
+
+    <!-- Connector inner metal plate -->
+    <rect x="-20" y="-65" width="40" height="10" rx="1.5" fill="#E8E8E8" stroke="#B0B0B0" stroke-width="0.8"/>
+
+    <!-- Connector pins -->
+    <rect x="-12" y="-63" width="6" height="4" rx="1" fill="#909090"/>
+    <rect x="-3" y="-63" width="6" height="4" rx="1" fill="#909090"/>
+    <rect x="6" y="-63" width="6" height="4" rx="1" fill="#909090"/>
+
+    <!-- Connector side holes -->
+    <rect x="-28" y="-58" width="3" height="16" rx="1.5" fill="#707070"/>
+    <rect x="25" y="-58" width="3" height="16" rx="1.5" fill="#707070"/>
+
+    <!-- Orange accent on right edge -->
+    <rect x="28" y="-68" width="6" height="36" rx="2" fill="url(#orangeAccent)"/>
+    <rect x="29" y="-66" width="4" height="32" rx="1.5" fill="#FFAB00" opacity="0.3"/>
+
+    <!-- USB Body outer shell -->
+    <rect x="-48" y="-34" width="96" height="148" rx="12" fill="url(#silverBody)" stroke="url(#silverBorder)" stroke-width="2.5"/>
+    <rect x="-48" y="-34" width="96" height="148" rx="12" fill="none" stroke="#909090" stroke-width="0.5" opacity="0.5"/>
+
+    <!-- Glowing blue interior -->
+    <rect x="-36" y="-22" width="72" height="124" rx="8" fill="url(#blueGlow)" filter="url(#glowFilter)"/>
+    <rect x="-36" y="-22" width="72" height="124" rx="8" fill="url(#blueOverlay)"/>
+    <rect x="-36" y="-22" width="72" height="124" rx="8" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="1.5"/>
+
+    <!-- USB Trident Symbol -->
+    <g stroke="#FFFFFF" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="0" y1="-2" x2="0" y2="58" stroke-width="5"/>
+      <line x1="-24" y1="-2" x2="24" y2="-2" stroke-width="5"/>
+      <polyline points="-16,-10 0,-26 16,-10" stroke-width="4.5"/>
+      <line x1="-16" y1="58" x2="-16" y2="72" stroke-width="4.5"/>
+      <line x1="16" y1="58" x2="16" y2="72" stroke-width="4.5"/>
+      <circle cx="-16" cy="74" r="3" fill="#FFFFFF" stroke="none"/>
+      <circle cx="16" cy="74" r="3" fill="#FFFFFF" stroke="none"/>
+    </g>
+
+    <!-- Body shine overlay -->
+    <rect x="-46" y="-32" width="92" height="144" rx="11" fill="url(#bodyShine)"/>
+    <path d="M-42,-28 Q0,-38 42,-28" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="2"/>
+  </g>
+
+  <!-- FLASHA Title -->
+  <g filter="url(#textShadow)">
+    <text x="250" y="430" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="72" font-weight="900" letter-spacing="12" fill="none" stroke="#1A1A2E" stroke-width="3" text-anchor="middle">FLASHA</text>
+    <text x="250" y="430" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="72" font-weight="900" letter-spacing="12" fill="url(#textGrad)" text-anchor="middle">FLASHA</text>
+    <text x="250" y="428" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="72" font-weight="900" letter-spacing="12" fill="rgba(255,255,255,0.1)" text-anchor="middle">FLASHA</text>
+  </g>
+
+  <!-- Subtitle -->
+  <text x="250" y="482" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="15" font-weight="600" letter-spacing="8" fill="#8899AA" text-anchor="middle">FOR SOFTWARE PROJECT</text>
+
+  <!-- Decorative line -->
+  <line x1="145" y1="494" x2="355" y2="494" stroke="url(#subtitleLine)" stroke-width="2" stroke-linecap="round"/>
+</svg>

@@ -1,4 +1,4 @@
-// Centralized translations for MQ ERP
+// Centralized translations for FLASHA ERP
 export const translations = {
   // Common
   common: {
@@ -67,7 +67,7 @@ export const translations = {
   // Dashboard
   dashboard: {
     title: { ar: "لوحة التحكم", en: "Dashboard" },
-    welcome: { ar: "مرحباً بك في نظام MQ لإدارة المخزون", en: "Welcome to MQ Inventory Management System" },
+    welcome: { ar: "مرحباً بك في نظام FLASHA لإدارة المخزون", en: "Welcome to FLASHA Inventory Management System" },
     todaySales: { ar: "مبيعات اليوم", en: "Today's Sales" },
     monthSales: { ar: "مبيعات الشهر", en: "Monthly Sales" },
     storeProfit: { ar: "أرباح المتجر", en: "Store Profit" },

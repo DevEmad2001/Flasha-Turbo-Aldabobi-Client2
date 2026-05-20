@@ -1,4 +1,4 @@
-const STORAGE_KEY = "mq-dismissed-stock-alert-keys";
+const STORAGE_KEY = "flasha-dismissed-stock-alert-keys";
 
 export function stockAlertKeyMain(productId: string | number): string {
   return `main:${String(productId)}`;

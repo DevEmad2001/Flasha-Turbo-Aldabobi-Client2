@@ -14,14 +14,14 @@ const LanguageContext = createContext<LanguageContextType | undefined>(undefined
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguage] = useState<Language>(() => {
-    const saved = localStorage.getItem("mq-language");
+    const saved = localStorage.getItem("flasha-language");
     return (saved as Language) || "ar";
   });
 
   const isRTL = language === "ar";
 
   useEffect(() => {
-    localStorage.setItem("mq-language", language);
+    localStorage.setItem("flasha-language", language);
     document.documentElement.dir = isRTL ? "rtl" : "ltr";
     document.documentElement.lang = language;
   }, [language, isRTL]);

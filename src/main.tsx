@@ -4,7 +4,7 @@ import "@fontsource/tajawal/400.css";
 import "@fontsource/tajawal/500.css";
 import "@fontsource/tajawal/700.css";
 import "./index.css";
-import favicon from "./assets/mq-logo-white.png";
+import favicon from "./assets/flasha-logo.svg";
 import { registerSW } from "virtual:pwa-register";
 
 registerSW({ immediate: true });
@@ -12,11 +12,11 @@ registerSW({ immediate: true });
 const faviconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
 if (faviconLink) {
   faviconLink.href = favicon;
-  faviconLink.type = "image/png";
+  faviconLink.type = "image/svg+xml";
 } else {
   const link = document.createElement("link");
   link.rel = "icon";
-  link.type = "image/png";
+  link.type = "image/svg+xml";
   link.href = favicon;
   document.head.appendChild(link);
 }

@@ -35,7 +35,7 @@ function clampSessionMinutes(raw: unknown): number {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(() => {
-    const saved = localStorage.getItem("mq-user");
+    const saved = localStorage.getItem("flasha-user");
     if (!saved) return null;
     try {
       const parsed = JSON.parse(saved) as User & { lastActivity?: number };
@@ -44,18 +44,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const sessionM = clampSessionMinutes(parsed.sessionIdleTimeoutMinutes);
       const timeoutMs = sessionM * 60 * 1000;
       if (!lastActivity || now - lastActivity > timeoutMs) {
-        localStorage.removeItem("mq-user");
+        localStorage.removeItem("flasha-user");
         return null;
       }
       const { lastActivity: _ignored, ...userData } = parsed;
       return { ...(userData as User), sessionIdleTimeoutMinutes: sessionM };
     } catch {
-      localStorage.removeItem("mq-user");
+      localStorage.removeItem("flasha-user");
       return null;
     }
   });
   const [lastActivity, setLastActivity] = useState<number>(() => {
-    const saved = localStorage.getItem("mq-user");
+    const saved = localStorage.getItem("flasha-user");
     if (!saved) return Date.now();
     try {
       const parsed = JSON.parse(saved) as { lastActivity?: number };
@@ -80,9 +80,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (user) {
       const data = { ...user, lastActivity };
-      localStorage.setItem("mq-user", JSON.stringify(data));
+      localStorage.setItem("flasha-user", JSON.stringify(data));
     } else {
-      localStorage.removeItem("mq-user");
+      localStorage.removeItem("flasha-user");
     }
   }, [user, lastActivity]);
 
@@ -101,7 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        const saved = localStorage.getItem("mq-user");
+    const saved = localStorage.getItem("flasha-user");
         if (!saved) return;
         try {
           const parsed = JSON.parse(saved) as { lastActivity?: number; sessionIdleTimeoutMinutes?: number };
@@ -111,13 +111,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const visTimeoutMs = visM * 60 * 1000;
           if (!savedLast || now - savedLast > visTimeoutMs) {
             setUser(null);
-            localStorage.removeItem("mq-user");
+            localStorage.removeItem("flasha-user");
           } else {
             setLastActivity(savedLast);
           }
         } catch {
           setUser(null);
-          localStorage.removeItem("mq-user");
+          localStorage.removeItem("flasha-user");
         }
       }
     };
@@ -134,7 +134,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const now = Date.now();
       if (now - lastActivity > timeoutMs) {
         setUser(null);
-        localStorage.removeItem("mq-user");
+        localStorage.removeItem("flasha-user");
       }
     }, 30 * 1000);
 
@@ -164,7 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = () => {
     setUser(null);
-    localStorage.removeItem("mq-user");
+    localStorage.removeItem("flasha-user");
   };
 
   return (
