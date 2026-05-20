@@ -28,7 +28,15 @@ const corsAllowlist = new Set([
   'https://mq-frontendv1.onrender.com',
   'https://mq-5gfz.onrender.com',
   'https://mq-1-axcu.onrender.com',
+  'https://productflasha.onrender.com',
 ]);
+
+// Render Dashboard: CORS_ALLOWED_ORIGINS=https://my-app.onrender.com,https://other.com
+const corsExtraFromEnv = String(process.env.CORS_ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+corsExtraFromEnv.forEach((o) => corsAllowlist.add(o));
 
 const normalizeOrigin = (origin) => String(origin || '').trim().replace(/\/+$/, '');
 
