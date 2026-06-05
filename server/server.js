@@ -63,6 +63,10 @@ app.options('*', cors(corsOptions));
 app.use(bodyParser.json({ limit: '25mb' }));
 app.use(bodyParser.urlencoded({ limit: '25mb', extended: true }));
 
+// Seed route for demo/test data
+const { runSeed } = require('./seed');
+runSeed(app, db, isPostgres, isSqlServer);
+
 app.get('/', (req, res) => {
   res.json({ status: 'ok' });
 });
@@ -147,6 +151,9 @@ if (!isSqlServer) {
   ensureColumn('external_purchases', 'priceLow REAL');
   ensureColumn('external_purchases', 'invoiceImage TEXT');
   // Customer requests: images (JSON array of URLs)
+  ensureColumn('products', 'price REAL');
+  ensureColumn('products', 'discount REAL DEFAULT 0');
+  ensureColumn('returns', 'damage_reason TEXT');
   ensureColumn('customer_requests', 'images TEXT');
   ensureColumn('withdrawals', 'createdAt TEXT');
   ensureColumn('cash', 'employeeId TEXT');
@@ -687,8 +694,8 @@ app.get('/products/:id', (req, res) => {
 // POST /products
 app.post('/products', (req, res) => {
   const {
-    name, category, priceVip, priceMid, priceLow, minSellPrice, cost,
-    stock, minStock, image, barcode, versions, createdAt, updatedAt
+    name, category, price, priceVip, priceMid, priceLow, discount,
+    minSellPrice, cost, stock, minStock, image, barcode, versions, createdAt, updatedAt
   } = req.body;
 
   const nameTrimmed = (name != null ? String(name) : '').trim();
@@ -701,24 +708,30 @@ app.post('/products', (req, res) => {
     return res.status(400).json({ error: 'الفئة مطلوبة' });
   }
 
+  const priceNum = parseFloat(price ?? priceVip ?? priceMid ?? priceLow) || 0;
+  const discountNum = parseFloat(discount) || 0;
   const costNum = parseFloat(cost) || 0;
   const stockNum = parseInt(stock, 10) || 0;
   const minStockNum = parseInt(minStock, 10) || 0;
   const minSellPriceNum = parseFloat(minSellPrice) || 0;
-  if (costNum < 0 || stockNum < 0 || minStockNum < 0 || minSellPriceNum < 0) {
+
+  if (costNum < 0 || stockNum < 0 || minStockNum < 0 || minSellPriceNum < 0 || priceNum < 0 || discountNum < 0) {
     return res.status(400).json({ error: 'لا يمكن إدخال قيم سالبة' });
   }
   if (minStockNum > stockNum) {
     return res.status(400).json({ error: 'الحد الأدنى للمخزون لا يمكن أن يكون أكبر من الكمية' });
   }
+  if (discountNum > priceNum && priceNum > 0) {
+    return res.status(400).json({ error: 'الخصم لا يمكن أن يتجاوز السعر' });
+  }
 
-  // لا نعيّن صورة افتراضية - فقط إذا رُفعت صورة من العميل
   const imageValue = (image && String(image).trim()) ? image : null;
 
-  const sql = `INSERT INTO products (name, category, priceVip, priceMid, priceLow, minSellPrice, cost, stock, minStock, image, barcode, versions, createdAt, updatedAt) 
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  const sql = `INSERT INTO products (name, category, price, discount, priceVip, priceMid, priceLow, minSellPrice, cost, stock, minStock, image, barcode, versions, createdAt, updatedAt) 
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
   const params = [
-    nameTrimmed, categoryTrimmed, priceVip, priceMid, priceLow, minSellPrice, cost,
+    nameTrimmed, categoryTrimmed, priceNum, discountNum,
+    priceNum, priceNum, priceNum, minSellPrice, cost,
     stock, minStock, imageValue, barcode, JSON.stringify(versions || []),
     createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()
   ];
@@ -727,7 +740,6 @@ app.post('/products', (req, res) => {
     if (err) return res.status(400).json({ error: err.message });
     const newId = this.lastID;
 
-    // سجل إضافة المخزون الأولى بشكل تراكمي (تكاليف المنتجات المضافة)
     const qtyAdded = stockNum;
     if (qtyAdded > 0) {
       const unitCost = costNum;
@@ -756,8 +768,8 @@ app.post('/products', (req, res) => {
 // PUT /products/:id
 app.put('/products/:id', (req, res) => {
   const {
-    name, category, priceVip, priceMid, priceLow, minSellPrice, cost,
-    stock, minStock, image, barcode, versions, updatedAt
+    name, category, price, priceVip, priceMid, priceLow, discount,
+    minSellPrice, cost, stock, minStock, image, barcode, versions, updatedAt
   } = req.body;
 
   if (name !== undefined) {
@@ -768,10 +780,14 @@ app.put('/products/:id', (req, res) => {
     const categoryTrimmed = String(category || '').trim();
     if (!categoryTrimmed) return res.status(400).json({ error: 'الفئة مطلوبة' });
   }
+  const priceNum = price !== undefined ? parseFloat(price) : NaN;
+  const discountNum = discount !== undefined ? parseFloat(discount) : NaN;
   const costNum = parseFloat(cost);
   const stockNum = parseInt(stock, 10);
   const minStockNum = parseInt(minStock, 10);
   const minSellPriceNum = parseFloat(minSellPrice);
+  if (!isNaN(priceNum) && priceNum < 0) return res.status(400).json({ error: 'لا يمكن إدخال قيم سالبة' });
+  if (!isNaN(discountNum) && discountNum < 0) return res.status(400).json({ error: 'لا يمكن إدخال قيم سالبة' });
   if (!isNaN(costNum) && costNum < 0) return res.status(400).json({ error: 'لا يمكن إدخال قيم سالبة' });
   if (!isNaN(stockNum) && stockNum < 0) return res.status(400).json({ error: 'لا يمكن إدخال قيم سالبة' });
   if (!isNaN(minStockNum) && minStockNum < 0) return res.status(400).json({ error: 'لا يمكن إدخال قيم سالبة' });
@@ -780,12 +796,17 @@ app.put('/products/:id', (req, res) => {
     return res.status(400).json({ error: 'الحد الأدنى للمخزون لا يمكن أن يكون أكبر من الكمية' });
   }
 
+  const effectivePrice = !isNaN(priceNum) ? priceNum : undefined;
+  const effectiveDiscount = !isNaN(discountNum) ? discountNum : undefined;
+
   const sql = `UPDATE products SET 
     name = COALESCE(?, name), 
     category = COALESCE(?, category), 
-    priceVip = COALESCE(?, priceVip), 
-    priceMid = COALESCE(?, priceMid), 
-    priceLow = COALESCE(?, priceLow), 
+    price = COALESCE(?, price), 
+    discount = COALESCE(?, discount), 
+    priceVip = COALESCE(?, price, priceVip), 
+    priceMid = COALESCE(?, price, priceMid), 
+    priceLow = COALESCE(?, price, priceLow), 
     minSellPrice = COALESCE(?, minSellPrice), 
     cost = COALESCE(?, cost), 
     stock = COALESCE(?, stock), 
@@ -797,12 +818,14 @@ app.put('/products/:id', (req, res) => {
     WHERE id = ?`;
     
   const params = [
-    name, category, priceVip, priceMid, priceLow, minSellPrice, cost,
+    name, category,
+    effectivePrice ?? null, effectiveDiscount ?? null,
+    effectivePrice ?? null, effectivePrice ?? null, effectivePrice ?? null,
+    minSellPrice, cost,
     stock, minStock, image, barcode, versions ? JSON.stringify(versions) : null,
     updatedAt || new Date().toISOString(), req.params.id
   ];
   
-  // إذا زادت الكمية (stock) نسجلها كإضافة تراكميّة
   db.get('SELECT stock, cost FROM products WHERE id = ?', [req.params.id], (getErr, prev) => {
     if (getErr) return res.status(400).json({ error: getErr.message });
 
@@ -3248,6 +3271,44 @@ app.get('/damage-records', (req, res) => {
   });
 });
 
+// GET /damage-records/export — تصدير Excel لمستودع الإتلاف
+app.get('/damage-records/export', (req, res) => {
+  const sql = 'SELECT * FROM damage_records ORDER BY createdAt DESC, id DESC';
+  db.all(sql, [], (err, rows) => {
+    if (err) return res.status(400).json({ error: err.message });
+
+    try {
+      const XLSX = require('xlsx');
+      const data = (rows || []).map((r) => ({
+        'Item ID': String(r.productId || ''),
+        'Item Name': r.productName || '',
+        'Quantity Destroyed': Number(r.quantity) || 0,
+        'Reason for Disposal': r.reason || '',
+        'Date of Disposal': r.createdAt || '',
+        'Responsible Employee': r.createdBy || '',
+      }));
+
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet(data);
+
+      // ضبط عرض الأعمدة
+      ws['!cols'] = [
+        { wch: 12 }, { wch: 30 }, { wch: 18 },
+        { wch: 25 }, { wch: 22 }, { wch: 22 },
+      ];
+
+      XLSX.utils.book_append_sheet(wb, ws, 'Damage Records');
+      const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="damage-records-${Date.now()}.xlsx"`);
+      res.send(buf);
+    } catch (xerr) {
+      res.status(500).json({ error: 'Excel generation failed: ' + (xerr.message || String(xerr)) });
+    }
+  });
+});
+
 app.post('/damage-records', (req, res) => {
   const { productId, quantity, reason, notes, createdBy } = req.body || {};
   damageProductFromMainStock({ productId, quantity, reason, notes, createdBy }, (err, result) => {
@@ -3359,8 +3420,10 @@ app.patch('/returns/:id/status', (req, res) => {
   const isDiscardReturn = ((status === 'مقبول – تم الإخراج' || status === 'مقبول') && effectiveAdminAction === 'discard');
   const isDamageWarehouseReturn =
     (status === 'مقبول – تم الإخراج' || status === 'مقبول') && effectiveAdminAction === 'damage_warehouse';
+  const isExchangeDamage =
+    (status === 'مقبول – تم الإخراج' || status === 'مقبول') && effectiveAdminAction === 'exchange_damage';
   const isEmployeeWarehouseOnly = false;
-  const needsStockOrEmployeeUpdate = isWarehouseReturn || isDiscardReturn || isDamageWarehouseReturn;
+  const needsStockOrEmployeeUpdate = isWarehouseReturn || isDiscardReturn || isDamageWarehouseReturn || isExchangeDamage;
 
   db.get('SELECT * FROM returns WHERE id = ?', [returnId], (err, ret) => {
     if (err) return res.status(400).json({ error: err.message });
@@ -3594,10 +3657,12 @@ app.patch('/returns/:id/status', (req, res) => {
             };
 
             const recordReturnDamageEntries = (next) => {
-              if (!isDamageWarehouseReturn || !items || !items.length) return next();
+              if (!isDamageWarehouseReturn && !isExchangeDamage) return next();
+              if (!items || !items.length) return next();
               let pending = items.length;
               let firstDamageErr = null;
               const ts = damageNowIso();
+              const damageReason = String(retRow.damage_reason || retRow.reason || '').trim() || 'مرتجع إلى مستودع الإتلاف';
               items.forEach((item) => {
                 const pid = String(item.productId || '').trim();
                 const qty = Math.abs(Number(item.quantity) || 0);
@@ -3614,11 +3679,11 @@ app.patch('/returns/:id/status', (req, res) => {
                       productName: item.productName || resolvedName,
                       quantity: qty,
                       unitPrice,
-                      reason: retRow.reason || 'مرتجع إلى مستودع الإتلاف',
+                      reason: damageReason,
                       sourceType: DAMAGE_SOURCE_RETURN,
                       sourceId: String(returnId),
                       createdBy: retRow.employeeName || null,
-                      notes: `returnType=${retRow.returnType}`,
+                      notes: `returnType=${retRow.returnType};exchange=1`,
                       employeeId: retRow.employeeId,
                       employeeName: retRow.employeeName,
                       createdAt: ts,
@@ -3630,6 +3695,42 @@ app.patch('/returns/:id/status', (req, res) => {
                     }
                   );
                 });
+              });
+            };
+
+            const applyExchangeDeduction = (next) => {
+              if (!isExchangeDamage || !items || !items.length) return next();
+              let pendingX = items.length;
+              let firstXErr = null;
+              const empId = String(retRow.employeeId || '');
+              const isAdmin = isAdminEmployeeRole(retRow.employeeRole || '');
+              items.forEach((item) => {
+                const pid = String(item.productId || '').trim();
+                const qty = Math.abs(Number(item.quantity) || 0);
+                if (!pid || qty <= 0 || pid.toLowerCase().startsWith('ext:')) {
+                  pendingX--;
+                  if (pendingX === 0) return next(firstXErr);
+                  return;
+                }
+                const doDeduct = (err) => {
+                  if (err && !firstXErr) firstXErr = err;
+                  pendingX--;
+                  if (pendingX === 0) next(firstXErr);
+                };
+                if (isAdmin) {
+                  // Admin → deduct from main warehouse
+                  const sql = `UPDATE products SET stock = COALESCE(stock, 0) - ? WHERE CAST(id AS TEXT) = CAST(? AS TEXT) AND COALESCE(stock, 0) >= ?`;
+                  db.run(sql, [qty, pid, qty], function(e) {
+                    if (e) return doDeduct(e);
+                    if (!this.changes) return doDeduct(new Error(`رصيد المخزون العام غير كافٍ للمنتج ${pid}`));
+                    doDeduct(null);
+                  });
+                } else if (empId) {
+                  // Regular employee → deduct from employee warehouse
+                  applyEmployeeWarehouseDelta(empId, pid, -qty, doDeduct);
+                } else {
+                  doDeduct(null);
+                }
               });
             };
 
@@ -3654,8 +3755,15 @@ app.patch('/returns/:id/status', (req, res) => {
                       db.run('ROLLBACK');
                       return res.status(400).json({ error: damageErr.message });
                     }
-                    db.run('COMMIT');
-                    res.json({ id: returnId, status, adminAction: effectiveAdminAction });
+                    applyExchangeDeduction((xErr) => {
+                      if (xErr) {
+                        hasError = true;
+                        db.run('ROLLBACK');
+                        return res.status(400).json({ error: xErr.message });
+                      }
+                      db.run('COMMIT');
+                      res.json({ id: returnId, status, adminAction: effectiveAdminAction });
+                    });
                   });
                 });
               }
@@ -5118,6 +5226,45 @@ app.get('/accounting/dashboard', (req, res) => {
   });
 });
 
+// Lost Items CRUD Endpoints
+app.get('/lost-items', (req, res) => {
+  const sql = 'SELECT * FROM lost_items ORDER BY createdAt DESC';
+  db.all(sql, [], (err, rows) => {
+    if (err) return res.status(400).json({ error: err.message });
+    res.json(rows.map(r => ({ ...r, id: String(r.id) })));
+  });
+});
+
+app.post('/lost-items', (req, res) => {
+  const { productId, productName, quantity, dateLost, notes, createdBy } = req.body;
+  const createdAt = new Date().toISOString();
+  const sql = `INSERT INTO lost_items (productId, productName, quantity, dateLost, notes, createdBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)`;
+  db.run(sql, [productId, productName, quantity || 1, dateLost, notes, createdBy, createdAt], function(err) {
+    if (err) return res.status(400).json({ error: err.message });
+    res.json({ id: String(this.lastID), productId, productName, quantity, dateLost, notes, createdBy, createdAt });
+  });
+});
+
+app.put('/lost-items/:id', (req, res) => {
+  const { id } = req.params;
+  const { productId, productName, quantity, dateLost, notes } = req.body;
+  const sql = `UPDATE lost_items SET productId = ?, productName = ?, quantity = ?, dateLost = ?, notes = ? WHERE id = ?`;
+  db.run(sql, [productId, productName, quantity, dateLost, notes, id], function(err) {
+    if (err) return res.status(400).json({ error: err.message });
+    if (!this.changes) return res.status(404).json({ error: 'Lost item not found' });
+    res.json({ id, productId, productName, quantity, dateLost, notes });
+  });
+});
+
+app.delete('/lost-items/:id', (req, res) => {
+  const { id } = req.params;
+  const sql = 'DELETE FROM lost_items WHERE id = ?';
+  db.run(sql, [id], function(err) {
+    if (err) return res.status(400).json({ error: err.message });
+    res.json({ message: 'Lost item deleted', changes: this.changes });
+  });
+});
+
 // Categories Endpoints
 app.get('/categories', (req, res) => {
   const sql = 'SELECT * FROM categories ORDER BY name';
@@ -5191,7 +5338,23 @@ function ensureSalesColumnsThenListen() {
               [],
               (err5) => {
                 if (err5) console.log('ensure product_stock_additions:', err5.message);
-                listenServer();
+                db.run(
+                  `CREATE TABLE IF NOT EXISTS lost_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    productId TEXT NOT NULL,
+                    productName TEXT,
+                    quantity INTEGER NOT NULL DEFAULT 1,
+                    dateLost TEXT,
+                    notes TEXT,
+                    createdBy TEXT,
+                    createdAt TEXT
+                  )`,
+                  [],
+                  (err6) => {
+                    if (err6) console.log('ensure lost_items:', err6.message);
+                    listenServer();
+                  }
+                );
               }
             );
           }

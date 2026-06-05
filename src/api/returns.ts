@@ -17,13 +17,15 @@ export interface Return {
   returnType: "مستودعي" | "عميل";
   products: ReturnProduct[];
   reason: string;
+  damage_reason?: string;
   employeeId: string;
   employeeName: string;
   customerId?: string;
   customerName?: string;
   date: string;
   status: "معلق" | "مقبول" | "مقبول – تم الإخراج" | "مرفوض";
-  adminAction?: "warehouse" | "discard" | "damage_warehouse";
+  adminAction?: "warehouse" | "discard" | "damage_warehouse" | "exchange_damage";
+  employeeRole?: string;
 }
 
 import { API_BASE_URL } from './config';

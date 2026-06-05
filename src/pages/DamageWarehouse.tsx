@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, PackageX, Search, Calendar } from "lucide-react";
+import { AlertTriangle, PackageX, Search, Calendar, Download } from "lucide-react";
 import PageWrapper from "@/components/PageWrapper";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -15,6 +16,8 @@ import {
 import { getDamageRecords, type DamageRecord } from "@/api/damageRecords";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { format } from "date-fns";
+import { toast } from "sonner";
+import { API_BASE_URL } from "@/api/config";
 
 const sourceLabel = (row: DamageRecord, ar: boolean) => {
   if (row.sourceType === "Return") {
@@ -28,6 +31,27 @@ export default function DamageWarehouse() {
   const isRTL = language === "ar";
   const [search, setSearch] = useState("");
   const [filterDate, setFilterDate] = useState("");
+  const [exporting, setExporting] = useState(false);
+
+  const exportToExcel = async () => {
+    setExporting(true);
+    try {
+      const response = await fetch(`${API_BASE_URL}/damage-records/export`);
+      if (!response.ok) throw new Error('Export failed');
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `damage-records-${Date.now()}.xlsx`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(isRTL ? 'تم تصدير البيانات بنجاح' : 'Data exported successfully');
+    } catch {
+      toast.error(isRTL ? 'فشل تصدير البيانات' : 'Failed to export data');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const { data: records = [], isLoading, isError, error } = useQuery({
     queryKey: ["damage-records", filterDate],
@@ -74,6 +98,20 @@ export default function DamageWarehouse() {
                 : "Items written off from stock or returns — not returned to sellable inventory"}
             </p>
           </div>
+        </div>
+        <div className="flex items-center gap-2 mt-2 sm:mt-0">
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={exportToExcel}
+            disabled={exporting}
+            className="gap-2"
+          >
+            <Download size={16} />
+            {exporting
+              ? (isRTL ? 'جاري التصدير...' : 'Exporting...')
+              : (isRTL ? 'تصدير Excel' : 'Export to Excel')}
+          </Button>
         </div>
       </div>
 

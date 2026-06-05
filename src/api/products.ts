@@ -7,9 +7,14 @@ export interface Product {
   id: string;
   name: string;
   category: string;
-  priceVip: number;
-  priceMid: number;
-  priceLow: number;
+  price: number;
+  discount: number;
+  /** @deprecated Use price instead */
+  priceVip?: number;
+  /** @deprecated Use price instead */
+  priceMid?: number;
+  /** @deprecated Use price instead */
+  priceLow?: number;
   minSellPrice: number;
   cost: number;
   stock: number;

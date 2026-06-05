@@ -351,22 +351,24 @@ const TABLE_DEFINITIONS = [
    );`,
   `IF OBJECT_ID('dbo.products', 'U') IS NULL
    CREATE TABLE products (
-     id INT IDENTITY(1,1) PRIMARY KEY,
-     name NVARCHAR(255) NOT NULL,
-     category NVARCHAR(255),
-     priceVip FLOAT,
-     priceMid FLOAT,
-     priceLow FLOAT,
-     minSellPrice FLOAT,
-     cost FLOAT,
-     stock INT,
-     minStock INT,
-     image NVARCHAR(MAX),
-     barcode NVARCHAR(255),
-     versions NVARCHAR(MAX),
-     createdAt NVARCHAR(50),
-     updatedAt NVARCHAR(50)
-   );`,
+      id INT IDENTITY(1,1) PRIMARY KEY,
+      name NVARCHAR(255) NOT NULL,
+      category NVARCHAR(255),
+      price FLOAT,
+      discount FLOAT DEFAULT 0,
+      priceVip FLOAT,
+      priceMid FLOAT,
+      priceLow FLOAT,
+      minSellPrice FLOAT,
+      cost FLOAT,
+      stock INT,
+      minStock INT,
+      image NVARCHAR(MAX),
+      barcode NVARCHAR(255),
+      versions NVARCHAR(MAX),
+      createdAt NVARCHAR(50),
+      updatedAt NVARCHAR(50)
+    );`,
   `IF OBJECT_ID('dbo.employees', 'U') IS NULL
    CREATE TABLE employees (
      id INT IDENTITY(1,1) PRIMARY KEY,
@@ -505,17 +507,29 @@ const TABLE_DEFINITIONS = [
    );`,
   `IF OBJECT_ID('dbo.returns', 'U') IS NULL
    CREATE TABLE returns (
-     id INT IDENTITY(1,1) PRIMARY KEY,
-     returnType NVARCHAR(50),
-     reason NVARCHAR(255),
-     employeeId NVARCHAR(255),
-     employeeName NVARCHAR(255),
-     customerId NVARCHAR(255),
-     customerName NVARCHAR(255),
-     date NVARCHAR(50),
-     status NVARCHAR(50),
-     adminAction NVARCHAR(255)
-   );`,
+      id INT IDENTITY(1,1) PRIMARY KEY,
+      returnType NVARCHAR(50),
+      reason NVARCHAR(255),
+      damage_reason NVARCHAR(MAX),
+      employeeId NVARCHAR(255),
+      employeeName NVARCHAR(255),
+      customerId NVARCHAR(255),
+      customerName NVARCHAR(255),
+      date NVARCHAR(50),
+      status NVARCHAR(50),
+      adminAction NVARCHAR(255)
+    );
+    IF OBJECT_ID('dbo.lost_items', 'U') IS NULL
+    CREATE TABLE lost_items (
+      id INT IDENTITY(1,1) PRIMARY KEY,
+      productId NVARCHAR(255) NOT NULL,
+      productName NVARCHAR(255),
+      quantity INT NOT NULL DEFAULT 1,
+      dateLost NVARCHAR(50),
+      notes NVARCHAR(MAX),
+      createdBy NVARCHAR(255),
+      createdAt NVARCHAR(50)
+    );`,
   `IF OBJECT_ID('dbo.return_items', 'U') IS NULL
    CREATE TABLE return_items (
      id INT IDENTITY(1,1) PRIMARY KEY,
@@ -669,6 +683,9 @@ const ready = (async () => {
     await pool.request().query(statement);
   }
 
+  await ensureColumn('products', 'price', 'price FLOAT');
+  await ensureColumn('products', 'discount', 'discount FLOAT DEFAULT 0');
+  await ensureColumn('returns', 'damage_reason', 'damage_reason NVARCHAR(MAX)');
   await ensureColumn('external_purchases', 'employeeId', 'employeeId NVARCHAR(255)');
   await ensureColumn('external_purchases', 'employeeName', 'employeeName NVARCHAR(255)');
   await ensureColumn('external_purchases', 'priceMin', 'priceMin FLOAT');

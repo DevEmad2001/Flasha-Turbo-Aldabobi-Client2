@@ -9,7 +9,7 @@ function escHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
-/** فاتورة بسيطة بعد البيع من نقطة البيع (تفتح للطباعة) */
+/** Thermal receipt after POS sale (opens print dialog) */
 export function printPosSaleReceipt(data: Sale, language: "ar" | "en"): void {
   const id = String(data.id ?? "");
   const products = data.products ?? [];
@@ -19,44 +19,48 @@ export function printPosSaleReceipt(data: Sale, language: "ar" | "en"): void {
   const paid = Number(data.paidAmount) || 0;
   const isRTL = language === "ar";
   const currency = language === "ar" ? "د.أ" : "JOD";
+  const cashierName = data.employeeName || (language === "ar" ? "—" : "—");
+  const customerName = data.customerName || (language === "ar" ? "—" : "—");
+  const createdAt = data.createdAt || "";
 
   const title = language === "ar" ? `فاتورة ${id}` : `Invoice ${id}`;
-  const productsTitle = language === "ar" ? "المنتجات" : "Items";
-  const totalLabel = language === "ar" ? "الإجمالي" : "Total";
-  const payTitle = language === "ar" ? "طريقة الدفع" : "Payment";
-  const thanks = language === "ar" ? "شكراً لتعاملكم معنا" : "Thank you";
+  const thanks = language === "ar" ? "شكراً لتعاملكم معنا" : "Thank you for your business";
+
+  const subtotal = products.reduce((s, p) => s + (Number(p.quantity) || 0) * (Number(p.price) || 0), 0);
+  const discountAmount = total < subtotal ? Math.round((subtotal - total) * 100) / 100 : 0;
 
   let payDetail = "";
   if (pm === "split" && Array.isArray(lines) && lines.length > 0) {
     const breakdown = formatPaymentBreakdownDisplay(lines, language);
-    const sub =
-      language === "ar"
-        ? `مقسّم: ${breakdown}`
-        : `Split: ${breakdown}`;
-    payDetail = `<p style="margin:8px 0 0;font-size:15px;font-weight:600;">${escHtml(sub)}</p>`;
+    const sub = language === "ar" ? `مقسّم: ${breakdown}` : `Split: ${breakdown}`;
+    payDetail = `<div class="receipt-line">${escHtml(sub)}</div>`;
   } else {
     const label = language === "ar" ? payMethodLabelAr(pm) : payMethodLabelEn(pm);
-    const sub =
-      language === "ar"
-        ? `${label} — ${formatMoneyJod(paid)} ${currency}`
-        : `${label} — ${formatMoneyJod(paid)} ${currency}`;
-    payDetail = `<p style="margin:8px 0 0;font-size:15px;">${escHtml(sub)}</p>`;
+    const sub = `${label} — ${formatMoneyJod(paid)} ${currency}`;
+    payDetail = `<div class="receipt-line">${escHtml(sub)}</div>`;
   }
 
   const rows = products
-    .map((p, idx) => {
+    .map((p) => {
       const q = Number(p.quantity) || 0;
       const price = Number(p.price) || 0;
-      const lineTotal = formatMoneyJod(q * price);
+      const lineTotal = q * price;
+      const name = escHtml(String(p.productName || ""));
       return `<tr>
-        <td style="padding:10px;border-bottom:1px solid #e9ecef;">${idx + 1}</td>
-        <td style="padding:10px;border-bottom:1px solid #e9ecef;">${escHtml(String(p.productName || ""))}</td>
-        <td style="padding:10px;border-bottom:1px solid #e9ecef;text-align:center;">${q}</td>
-        <td style="padding:10px;border-bottom:1px solid #e9ecef;">${formatMoneyJod(price)}</td>
-        <td style="padding:10px;border-bottom:1px solid #e9ecef;">${lineTotal}</td>
+        <td class="col-qty">${q}</td>
+        <td class="col-name">${name}</td>
+        <td class="col-price">${formatMoneyJod(price)}</td>
+        <td class="col-total">${formatMoneyJod(lineTotal)}</td>
       </tr>`;
     })
     .join("");
+
+  const fmtDate = createdAt ? new Date(createdAt).toLocaleString(language === "ar" ? "ar-EG" : "en-US", {
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit",
+  }) : (language === "ar" ? "—" : "—");
+
+  const invoiceTypeLabel = language === "ar" ? "فاتورة مبيعات" : "SALES INVOICE";
 
   const html = `<!DOCTYPE html>
 <html dir="${isRTL ? "rtl" : "ltr"}" lang="${language}">
@@ -64,46 +68,168 @@ export function printPosSaleReceipt(data: Sale, language: "ar" | "en"): void {
   <meta charset="UTF-8" />
   <title>${escHtml(title)}</title>
   <style>
-    body { font-family: system-ui, "Segoe UI", Tahoma, Arial, sans-serif; padding: 24px; color: #222; }
-    h1 { font-size: 22px; margin: 0 0 8px; }
-    .box { max-width: 640px; margin: 0 auto; border: 2px solid #1a1a2e; border-radius: 12px; overflow: hidden; }
-    .head { background: #1a1a2e; color: #fff; padding: 16px 20px; text-align: center; }
-    .body { padding: 16px 20px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
-    th { background: #1a1a2e; color: #fff; padding: 10px; text-align: ${isRTL ? "right" : "left"}; font-size: 13px; }
-    .total { display: flex; justify-content: space-between; margin-top: 16px; padding: 14px; background: #f8f9fa; border-radius: 8px; font-size: 18px; font-weight: 700; }
-    .foot { text-align: center; padding: 14px; background: #1a1a2e; color: #fff; font-size: 14px; }
+    @page { margin: 0; size: 80mm auto; }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
+      background: #fff;
+      color: #000;
+      font-size: 11px;
+      line-height: 1.4;
+      padding: 8px 0;
+      width: 80mm;
+      margin: 0 auto;
+    }
+    @media print {
+      @page { margin: 0; size: 80mm auto; }
+      body { padding: 0; width: 80mm; }
+    }
+    .receipt { padding: 4px 8px; }
+
+    /* Logo & header */
+    .receipt-header { text-align: center; padding-bottom: 6px; }
+    .receipt-logo { font-size: 20px; font-weight: 800; letter-spacing: 2px; }
+    .receipt-logo span { color: #2563eb; }
+    .receipt-company { font-size: 10px; color: #555; margin-top: 2px; }
+    .receipt-divider { border: none; border-top: 1px dashed #000; margin: 6px 0; }
+
+    /* Invoice type */
+    .invoice-type { text-align: center; font-weight: 700; font-size: 13px; padding: 4px 0; }
+
+    /* Info rows */
+    .info-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+    .info-table td { padding: 1px 0; vertical-align: top; }
+    .info-label { color: #555; white-space: nowrap; }
+    .info-value { font-weight: 500; }
+    .info-table tr:last-child td { padding-bottom: 0; }
+
+    /* Items table */
+    .items-table { width: 100%; border-collapse: collapse; margin: 2px 0; }
+    .items-table th {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 4px 2px;
+      border-bottom: 1px solid #000;
+      white-space: nowrap;
+    }
+    .items-table td { padding: 3px 2px; border-bottom: 1px dotted #ccc; vertical-align: top; }
+    .items-table tr:last-child td { border-bottom: none; }
+    .col-qty { width: 10%; text-align: center; white-space: nowrap; }
+    .col-name { width: 45%; text-align: start; word-break: break-word; }
+    .col-price { width: 22%; text-align: right; white-space: nowrap; }
+    .col-total { width: 23%; text-align: right; white-space: nowrap; font-weight: 500; }
+
+    /* Summary */
+    .summary { margin-top: 4px; }
+    .summary-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 2px 0;
+      font-size: 11px;
+    }
+    .summary-row.total {
+      font-size: 15px;
+      font-weight: 800;
+      padding: 6px 0;
+      margin-top: 4px;
+      border-top: 2px solid #000;
+      border-bottom: 2px solid #000;
+    }
+    .summary-row.pay {
+      margin-top: 6px;
+      padding-top: 4px;
+      border-top: 1px dashed #000;
+      font-weight: 600;
+    }
+
+    /* Footer */
+    .receipt-footer { text-align: center; padding-top: 8px; font-size: 10px; color: #555; }
+
+    /* Numpad-like compact layout */
+    .receipt-line { font-size: 11px; }
+
+    @media print {
+      body { padding: 0; }
+      .no-print { display: none; }
+    }
   </style>
 </head>
 <body>
-  <div class="box">
-    <div class="head">
-      <h1>${escHtml(title)}</h1>
-      <div style="opacity:.85;font-size:13px;">FLASHA</div>
+  <div class="receipt">
+    <div class="receipt-header">
+      <div class="receipt-logo">FLASHA</div>
+      <div class="receipt-company">${language === "ar" ? "نظام إدارة المخزون والمبيعات" : "Inventory & Sales Management"}</div>
     </div>
-    <div class="body">
-      <h2 style="font-size:16px;margin:0 0 8px;">${escHtml(productsTitle)}</h2>
-      <table>
-        <thead><tr>
-          <th>#</th>
-          <th>${language === "ar" ? "المنتج" : "Product"}</th>
-          <th>${language === "ar" ? "الكمية" : "Qty"}</th>
-          <th>${language === "ar" ? "السعر" : "Price"}</th>
-          <th>${language === "ar" ? "الإجمالي" : "Line"}</th>
-        </tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-      <div class="total">
-        <span>${escHtml(totalLabel)}</span>
+
+    <hr class="receipt-divider" />
+
+    <div class="invoice-type">${escHtml(invoiceTypeLabel)}</div>
+
+    <hr class="receipt-divider" />
+
+    <table class="info-table">
+      <tr>
+        <td class="info-label">${language === "ar" ? "رقم الفاتورة" : "Invoice #"}</td>
+        <td class="info-value">${escHtml(id)}</td>
+      </tr>
+      ${customerName !== "—" && customerName ? `<tr>
+        <td class="info-label">${language === "ar" ? "العميل" : "Customer"}</td>
+        <td class="info-value">${escHtml(customerName)}</td>
+      </tr>` : ""}
+      <tr>
+        <td class="info-label">${language === "ar" ? "الكاشير" : "Cashier"}</td>
+        <td class="info-value">${escHtml(cashierName)}</td>
+      </tr>
+      <tr>
+        <td class="info-label">${language === "ar" ? "التاريخ" : "Date"}</td>
+        <td class="info-value">${escHtml(fmtDate)}</td>
+      </tr>
+    </table>
+
+    <hr class="receipt-divider" />
+
+    <table class="items-table">
+      <thead>
+        <tr>
+          <th class="col-qty">${language === "ar" ? "ع" : "Qty"}</th>
+          <th class="col-name">${language === "ar" ? "الصنف" : "Item"}</th>
+          <th class="col-price">${language === "ar" ? "السعر" : "Price"}</th>
+          <th class="col-total">${language === "ar" ? "الإجمالي" : "Total"}</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+
+    <hr class="receipt-divider" />
+
+    <div class="summary">
+      <div class="summary-row">
+        <span>${language === "ar" ? "المجموع الفرعي" : "Subtotal"}</span>
+        <span>${formatMoneyJod(subtotal)} ${currency}</span>
+      </div>
+      ${discountAmount > 0 ? `<div class="summary-row">
+        <span>${language === "ar" ? "الخصم" : "Discount"}</span>
+        <span>${formatMoneyJod(discountAmount)} ${currency}</span>
+      </div>` : ""}
+      <div class="summary-row total">
+        <span>${language === "ar" ? "الإجمالي" : "Grand Total"}</span>
         <span>${formatMoneyJod(total)} ${currency}</span>
       </div>
-      <div style="margin-top:16px;padding:12px;border:1px solid #e9ecef;border-radius:8px;background:#fff;">
-        <strong>${escHtml(payTitle)}</strong>
-        ${payDetail}
+      <div class="summary-row pay">
+        <span>${language === "ar" ? "طريقة الدفع" : "Payment"}</span>
+        <span>${payDetail.replace(/<[^>]*>/g, "")}</span>
       </div>
     </div>
-    <div class="foot">${escHtml(thanks)}</div>
+
+    <hr class="receipt-divider" />
+
+    <div class="receipt-footer">
+      ${escHtml(thanks)}
+    </div>
   </div>
+  <script>
+    window.onload = function() { window.print(); window.close(); };
+  </script>
 </body>
 </html>`;
 
@@ -112,14 +238,5 @@ export function printPosSaleReceipt(data: Sale, language: "ar" | "en"): void {
     w.document.write(html);
     w.document.close();
     w.focus();
-    // تأخير بسيط حتى يكتمل عرض الصفحة قبل حوار الطباعة (أدق في المتصفحات الحديثة)
-    setTimeout(() => {
-      try {
-        w.focus();
-        w.print();
-      } catch {
-        /* ignore */
-      }
-    }, 200);
   }
 }

@@ -26,6 +26,7 @@ import {
   BarChart3,
   Tags,
   Shield,
+  SearchX,
   UserCircle,
   Settings,
 } from "lucide-react";
@@ -69,6 +70,7 @@ const menuItems: MenuItem[] = [
   { titleAr: "التحويلات", titleEn: "Transfers", url: "/transfers", icon: ArrowLeftRight, permission: "view_transfers" },
   { titleAr: "المرتجعات", titleEn: "Returns", url: "/returns", icon: RotateCcw, permission: "view_returns" },
   { titleAr: "مستودع الإتلاف", titleEn: "Damage Warehouse", url: "/damage-warehouse", icon: PackageX, permission: "view_damage_warehouse" },
+  { titleAr: "العناصر المفقودة", titleEn: "Lost Items", url: "/lost-items", icon: SearchX, permission: "admin" },
   { titleAr: "ملخص مبيعات اليوم", titleEn: "Daily Sales", url: "/daily-sales-summary", icon: CalendarDays, permission: "view_daily_sales_summary" },
   { titleAr: "الإشعارات", titleEn: "Notifications", url: "/notifications", icon: Bell, permission: "view_notifications" },
   { titleAr: "الشراء الخارجي", titleEn: "External Purchase", url: "/external-purchase", icon: ShoppingBag, permission: "view_external_purchase" },

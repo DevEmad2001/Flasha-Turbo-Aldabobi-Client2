@@ -43,13 +43,11 @@ type CartLine = {
 
 type PosPaymentMethod = "cash" | "card" | "click" | "split";
 
-/** سعر العرض/العادي في النظام = priceLow ثم المتوسط ثم VIP */
+/** سعر العرض/العادي في النظام = price (مخصوماً منه الخصم) مع fallback للحقول القديمة */
 function posRegularShelfPrice(p: Product): number {
-  const low = Number(p.priceLow);
-  if (low > 0) return low;
-  const mid = Number(p.priceMid);
-  if (mid > 0) return mid;
-  return Number(p.priceVip) || 0;
+  const base = Number(p.price) || Number(p.priceLow) || Number(p.priceMid) || Number(p.priceVip) || 0;
+  const disc = Number(p.discount) || 0;
+  return Math.max(0, base - disc);
 }
 
 /** الحد الأدنى للبيع للوحدة (حقل المنتج فقط) — التحقق عند إتمام البيع يعتمد عليه وحده، لا على سعر العادي */

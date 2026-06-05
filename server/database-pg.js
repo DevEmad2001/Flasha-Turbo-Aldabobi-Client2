@@ -213,6 +213,8 @@ const SCHEMA_STATEMENTS = [
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL,
     category TEXT,
+    price DOUBLE PRECISION,
+    discount DOUBLE PRECISION DEFAULT 0,
     priceVip DOUBLE PRECISION,
     priceMid DOUBLE PRECISION,
     priceLow DOUBLE PRECISION,
@@ -363,6 +365,7 @@ const SCHEMA_STATEMENTS = [
     id SERIAL PRIMARY KEY,
     returnType TEXT,
     reason TEXT,
+    damage_reason TEXT,
     employeeId TEXT,
     employeeName TEXT,
     customerId TEXT,
@@ -370,6 +373,16 @@ const SCHEMA_STATEMENTS = [
     date TEXT,
     status TEXT,
     adminAction TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS lost_items (
+    id SERIAL PRIMARY KEY,
+    productId TEXT NOT NULL,
+    productName TEXT,
+    quantity INTEGER NOT NULL DEFAULT 1,
+    dateLost TEXT,
+    notes TEXT,
+    createdBy TEXT,
+    createdAt TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS return_items (
     id SERIAL PRIMARY KEY,

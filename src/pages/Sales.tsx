@@ -1294,197 +1294,120 @@ export default function Sales() {
         <meta charset="UTF-8">
         <title>فاتورة ${sale.id}</title>
         <style>
-          @import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap');
-          @page { size: A4; margin: 12mm; }
+          @page { margin: 0; size: 80mm auto; }
           * { margin: 0; padding: 0; box-sizing: border-box; }
-          body { 
-            font-family: 'Tajawal', Arial, sans-serif; 
-            padding: 0;
+          body {
+            font-family: system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
             background: #fff;
-            color: #1e293b;
-            font-size: 13px;
-          }
-          .invoice-container {
-            max-width: 190mm;
+            color: #000;
+            font-size: 11px;
+            line-height: 1.4;
+            padding: 8px 0;
+            width: 80mm;
             margin: 0 auto;
-            border: 1px solid #cbd5e1;
-            overflow: hidden;
           }
-          .disclaimer {
-            text-align: center;
-            padding: 10px 16px;
-            background: #fef2f2;
-            color: #b91c1c;
-            font-weight: 800;
-            font-size: 15px;
-            border-bottom: 2px solid #fecaca;
-            letter-spacing: 0.5px;
+          @media print {
+            @page { margin: 0; size: 80mm auto; }
+            body { padding: 0; width: 80mm; }
           }
-          .header { 
-            text-align: center; 
-            padding: 16px 20px;
-            background: #f8fafc;
-            color: #0f172a;
-            border-bottom: 1px solid #e2e8f0;
+          .receipt { padding: 4px 8px; }
+          .receipt-header { text-align: center; padding-bottom: 6px; }
+          .receipt-logo { font-size: 20px; font-weight: 800; letter-spacing: 2px; }
+          .receipt-logo span { color: #2563eb; }
+          .receipt-company { font-size: 10px; color: #555; margin-top: 2px; }
+          .dash-divider { border: none; border-top: 1px dashed #000; margin: 6px 0; }
+
+          .invoice-type { text-align: center; font-weight: 700; font-size: 13px; padding: 4px 0; }
+
+          .info-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+          .info-table td { padding: 1px 0; vertical-align: top; }
+          .info-label { color: #555; white-space: nowrap; padding-inline-end: 8px; }
+          .info-value { font-weight: 500; }
+
+          .items-table { width: 100%; border-collapse: collapse; margin: 2px 0; }
+          .items-table th {
+            font-size: 10px; font-weight: 600; padding: 4px 2px;
+            border-bottom: 1px solid #000; white-space: nowrap;
           }
-          .header h1 { 
-            font-size: 22px;
-            font-weight: 800;
-            margin-bottom: 4px;
+          .items-table td { padding: 3px 2px; border-bottom: 1px dotted #ccc; vertical-align: top; }
+          .items-table tr:last-child td { border-bottom: none; }
+          .iqty { width: 10%; text-align: center; white-space: nowrap; }
+          .iname { width: 45%; text-align: start; word-break: break-word; }
+          .iprice { width: 22%; text-align: right; white-space: nowrap; }
+          .itotal { width: 23%; text-align: right; white-space: nowrap; font-weight: 500; }
+
+          .summary { margin-top: 4px; }
+          .srow {
+            display: flex; justify-content: space-between;
+            padding: 2px 0; font-size: 11px;
           }
-          .header p { 
-            font-size: 13px;
-            color: #64748b;
+          .srow.gtotal {
+            font-size: 15px; font-weight: 800; padding: 6px 0;
+            margin-top: 4px;
+            border-top: 2px solid #000;
+            border-bottom: 2px solid #000;
           }
-          .info-section {
-            display: flex;
-            padding: 20px;
-            gap: 20px;
-            background: #f8f9fa;
-            border-bottom: 1px solid #e9ecef;
+          .srow.pay {
+            margin-top: 6px; padding-top: 4px;
+            border-top: 1px dashed #000; font-weight: 600;
           }
-          .info-box { 
-            flex: 1;
-            padding: 15px;
-            background: #fff;
-            border-radius: 8px;
-            border: 1px solid #e9ecef;
-          }
-          .info-box h4 {
-            font-size: 12px;
-            color: #666;
-            margin-bottom: 10px;
-            text-transform: uppercase;
-            letter-spacing: 1px;
-          }
-          .info-box p { 
-            margin: 6px 0;
-            font-size: 14px;
-          }
-          .info-box p strong {
-            color: #1a1a2e;
-          }
-          .products-section {
-            padding: 20px;
-          }
-          .products-section h4 {
-            font-size: 16px;
-            color: #1a1a2e;
-            margin-bottom: 15px;
-            padding-bottom: 10px;
-            border-bottom: 2px solid #1a1a2e;
-          }
-          table { 
-            width: 100%; 
-            border-collapse: collapse;
-          }
-          th { 
-            background: #1a1a2e;
-            color: #fff;
-            padding: 12px 15px;
-            text-align: right;
-            font-weight: 500;
-            font-size: 14px;
-          }
-          td { 
-            padding: 12px 15px;
-            text-align: right;
-            border-bottom: 1px solid #e9ecef;
-            font-size: 14px;
-          }
-          tr:nth-child(even) {
-            background: #f8f9fa;
-          }
+          .srow.remaining { color: #d97706; font-weight: 600; }
+
           .reissue-banner {
-            margin: 0 20px 16px;
-            padding: 12px 16px;
-            background: #eef2ff;
-            border: 1px solid #6366f1;
-            border-radius: 8px;
-            color: #312e81;
-            font-size: 14px;
-            font-weight: 600;
-            text-align: center;
-            line-height: 1.5;
+            text-align: center; font-size: 10px; font-weight: 600;
+            padding: 4px 0; color: #555;
           }
-          .reissue-banner small {
-            display: block;
-            font-weight: 500;
-            font-size: 12px;
-            margin-top: 6px;
-            opacity: 0.9;
-          }
-          .totals-section {
-            padding: 20px;
-            background: #f8f9fa;
-          }
-          .totals-box {
-            background: #fff;
-            border-radius: 8px;
-            padding: 20px;
-            border: 2px solid #1a1a2e;
-          }
-          .total-row {
-            display: flex;
-            justify-content: space-between;
-            padding: 10px 0;
-            border-bottom: 1px solid #e9ecef;
-          }
-          .total-row:last-child {
-            border-bottom: none;
-          }
-          .total-row.main {
-            font-size: 20px;
-            font-weight: 700;
-            color: #1a1a2e;
-            padding-top: 15px;
-            margin-top: 10px;
-            border-top: 2px solid #1a1a2e;
-          }
-          .total-row.paid {
-            color: #22c55e;
-          }
-          .total-row.remaining {
-            color: #f59e0b;
-            font-weight: 600;
-          }
-          .footer { 
-            text-align: center; 
-            padding: 20px;
-            background: #1a1a2e;
-            color: #fff;
-            font-size: 14px;
+          .reissue-banner small { display: block; font-weight: 400; font-size: 9px; }
+
+          .payments-table { width: 100%; border-collapse: collapse; margin: 2px 0; font-size: 9px; }
+          .payments-table th { font-weight: 600; padding: 3px 2px; border-bottom: 1px solid #000; text-align: start; }
+          .payments-table td { padding: 2px; border-bottom: 1px dotted #ccc; }
+
+          .receipt-footer { text-align: center; padding-top: 8px; font-size: 10px; color: #555; }
+          .receipt-footer .copy { font-size: 9px; color: #999; margin-top: 4px; }
+
+          @media print {
+            body { padding: 0; }
           }
         </style>
       </head>
       <body>
-        <div class="invoice-container">
-          <div class="disclaimer">فاتورة غير معتمدة</div>
-          <div class="header">
-            <h1>فاتورة مبيعات #${sale.id}</h1>
-            <p>نظام إدارة المخزون والمبيعات</p>
+        <div class="receipt">
+
+          <div class="receipt-header">
+            <div class="receipt-logo">FLASHA</div>
+            <div class="receipt-company">نظام إدارة المخزون والمبيعات</div>
           </div>
-          
-          <div class="info-section">
-            <div class="info-box">
-              <h4>معلومات العميل</h4>
-              <p><strong>الاسم:</strong> ${sale.customer.name}</p>
-              <p><strong>الهاتف:</strong> ${sale.customer.phone}</p>
-            </div>
-            <div class="info-box">
-              <h4>معلومات الفاتورة</h4>
-              <p><strong>رقم الفاتورة:</strong> ${sale.id}</p>
-              <p><strong>التاريخ:</strong> ${sale.date}</p>
-              <p><strong>الموظف:</strong> ${employeeNameToShow}</p>
-              <p><strong>طريقة الدفع:</strong> ${sale.paymentType}</p>
-              ${
-                sale.paymentType === "مقسّم" && sale.payments?.length
-                  ? `<p style="margin-top:10px;"><strong>تفاصيل المقسّم:</strong> ${formatPaymentBreakdownDisplay(sale.payments, "ar")}</p>`
-                  : ""
-              }
-            </div>
-          </div>
-          
+
+          <hr class="dash-divider" />
+
+          <div class="invoice-type">فاتورة مبيعات</div>
+
+          <hr class="dash-divider" />
+
+          <table class="info-table">
+            <tr>
+              <td class="info-label">رقم الفاتورة</td>
+              <td class="info-value">${sale.id}</td>
+            </tr>
+            <tr>
+              <td class="info-label">العميل</td>
+              <td class="info-value">${invoiceEsc(sale.customer.name)}${sale.customer.phone ? ` (${invoiceEsc(sale.customer.phone)})` : ""}</td>
+            </tr>
+            <tr>
+              <td class="info-label">الكاشير</td>
+              <td class="info-value">${invoiceEsc(employeeNameToShow)}</td>
+            </tr>
+            <tr>
+              <td class="info-label">التاريخ</td>
+              <td class="info-value">${sale.date}</td>
+            </tr>
+            <tr>
+              <td class="info-label">طريقة الدفع</td>
+              <td class="info-value">${sale.paymentType}</td>
+            </tr>
+          </table>
+
           ${sale.reissueSourceReturnId || sale.reissuedFromInvoiceId ? `
           <div class="reissue-banner">
             تقيد من أصل مرتجع
@@ -1492,96 +1415,108 @@ export default function Sales() {
           </div>
           ` : ""}
 
-          <div class="products-section">
-            <h4>المنتجات</h4>
-            <table>
-              <thead>
+          <hr class="dash-divider" />
+
+          <table class="items-table">
+            <thead>
+              <tr>
+                <th class="iqty">ع</th>
+                <th class="iname">الصنف</th>
+                <th class="iprice">السعر</th>
+                <th class="itotal">الإجمالي</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${sale.items.map((item) => {
+                const qty = Number(item.quantity) || 0;
+                const unit = Number(item.sellingPrice) || 0;
+                const lineSub = qty * unit;
+                const lineDisc =
+                  subtotalBeforeDiscount > 0
+                    ? Math.round(invoiceDiscount * (lineSub / subtotalBeforeDiscount) * 100) / 100
+                    : 0;
+                const lineTotal = Math.round((lineSub - lineDisc) * 100) / 100;
+                return `
                 <tr>
-                  <th>اسم الصنف</th>
-                  <th>الكمية</th>
-                  <th>سعر الوحدة</th>
-                  <th>الخصم</th>
-                  <th>الإجمالي</th>
+                  <td class="iqty">${qty}</td>
+                  <td class="iname">${invoiceEsc(item.productName)}</td>
+                  <td class="iprice">${formatMoney(unit)}</td>
+                  <td class="itotal">${formatMoney(lineTotal)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                ${sale.items.map((item) => {
-                  const qty = Number(item.quantity) || 0;
-                  const unit = Number(item.sellingPrice) || 0;
-                  const lineSub = qty * unit;
-                  const lineDisc =
-                    subtotalBeforeDiscount > 0
-                      ? Math.round(invoiceDiscount * (lineSub / subtotalBeforeDiscount) * 100) / 100
-                      : 0;
-                  const lineTotal = Math.round((lineSub - lineDisc) * 100) / 100;
-                  return `
-                  <tr>
-                    <td>${invoiceEsc(item.productName)}</td>
-                    <td>${qty}</td>
-                    <td>${formatMoney(unit)} د.أ</td>
-                    <td>${formatMoney(lineDisc)} د.أ</td>
-                    <td>${formatMoney(lineTotal)} د.أ</td>
-                  </tr>
-                `;
-                }).join("")}
-              </tbody>
-            </table>
-          </div>
-          
-          <div class="totals-section">
-            <div class="totals-box">
-              <div class="total-row main">
-                <span>الإجمالي</span>
-                <span>${sale.total} د.أ</span>
-              </div>
-              ${sale.remainingAmount > 0 || sale.paidAmount > 0 ? `
-                <div class="total-row paid">
-                  <span>المدفوع</span>
-                  <span>${sale.paidAmount} د.أ</span>
-                </div>
-                <div class="total-row remaining">
-                  <span>المتبقي</span>
-                  <span>${sale.remainingAmount} د.أ</span>
-                </div>
-              ` : ''}
-              ${sale.dueDate && (sale.paymentType === "تقسيط ذمة" || sale.remainingAmount > 0) ? `
-                <div class="total-row">
-                  <span>تاريخ الاستحقاق الحالي</span>
-                  <span>${String(sale.dueDate).slice(0, 10)}</span>
-                </div>
-              ` : ''}
+              `;
+              }).join("")}
+            </tbody>
+          </table>
+
+          <hr class="dash-divider" />
+
+          <div class="summary">
+            <div class="srow">
+              <span>المجموع الفرعي</span>
+              <span>${formatMoney(subtotalBeforeDiscount)}</span>
             </div>
+            ${invoiceDiscount > 0 ? `<div class="srow">
+              <span>الخصم</span>
+              <span>${formatMoney(invoiceDiscount)}</span>
+            </div>` : ""}
+            <div class="srow gtotal">
+              <span>الإجمالي</span>
+              <span>${sale.total}</span>
+            </div>
+            ${sale.paidAmount > 0 ? `<div class="srow">
+              <span>المدفوع</span>
+              <span>${sale.paidAmount}</span>
+            </div>` : ""}
+            ${sale.remainingAmount > 0 ? `<div class="srow remaining">
+              <span>المتبقي</span>
+              <span>${sale.remainingAmount}</span>
+            </div>` : ""}
+            ${sale.dueDate && (sale.paymentType === "تقسيط ذمة" || sale.remainingAmount > 0) ? `<div class="srow">
+              <span>تاريخ الاستحقاق</span>
+              <span>${String(sale.dueDate).slice(0, 10)}</span>
+            </div>` : ""}
+            ${sale.paymentType === "مقسّم" && sale.payments?.length ? `<div class="srow pay">
+              <span>تفاصيل المقسّم</span>
+              <span>${formatPaymentBreakdownDisplay(sale.payments, "ar")}</span>
+            </div>` : ""}
           </div>
+
           ${(sale.payments && sale.payments.length > 0) ? `
-          <div class="products-section">
-            <h4>سجل التسديدات وتواريخ الاستحقاق</h4>
-            <table>
-              <thead>
+          <hr class="dash-divider" />
+          <div style="font-size:10px;font-weight:600;margin-bottom:2px;">سجل التسديدات</div>
+          <table class="payments-table">
+            <thead>
+              <tr>
+                <th>التاريخ</th>
+                <th>المبلغ</th>
+                <th>طريقة السداد</th>
+                <th>استحقاق بعد الدفع</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${sale.payments.map((p) => `
                 <tr>
-                  <th>تاريخ الدفع</th>
-                  <th>المبلغ</th>
-                  <th>طريقة السداد</th>
-                  <th>استحقاق بعد الدفع</th>
+                  <td>${String(p.date).replace('T', ' ').slice(0, 16)}</td>
+                  <td>${p.amount}</td>
+                  <td>${p.payMethod ? payMethodLabelAr(p.payMethod) : "—"}</td>
+                  <td>${p.dueAfterPayment ? String(p.dueAfterPayment).slice(0, 10) : '—'}</td>
                 </tr>
-              </thead>
-              <tbody>
-                ${sale.payments.map((p) => `
-                  <tr>
-                    <td>${String(p.date).replace('T', ' ').slice(0, 16)}</td>
-                    <td>${p.amount} د.أ</td>
-                    <td>${p.payMethod ? payMethodLabelAr(p.payMethod) : "—"}</td>
-                    <td>${p.dueAfterPayment ? String(p.dueAfterPayment).slice(0, 10) : '—'}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
+              `).join('')}
+            </tbody>
+          </table>
           ` : ''}
-          <div class="disclaimer" style="border-bottom:none;border-top:2px solid #fecaca;">فاتورة غير معتمدة</div>
-          <div class="footer">
-            <p>شكراً لتعاملكم معنا</p>
+
+          <hr class="dash-divider" />
+
+          <div class="receipt-footer">
+            <div>شكراً لتعاملكم معنا</div>
+            <div class="copy">فاتورة غير معتمدة</div>
           </div>
+
         </div>
+        <script>
+          window.onload = function() { window.print(); window.close(); };
+        </script>
       </body>
       </html>
     `;
@@ -2592,7 +2527,7 @@ export default function Sales() {
 
       {/* View Invoice Dialog */}
       <Dialog open={isViewDialogOpen} onOpenChange={setIsViewDialogOpen}>
-        <DialogContent className="max-w-2xl overflow-hidden">
+        <DialogContent className="max-w-3xl">
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between">
               <span>تفاصيل الفاتورة {selectedSale?.id}</span>
@@ -2673,16 +2608,16 @@ export default function Sales() {
               {/* Products Table */}
               <div>
                 <h4 className="font-semibold mb-3">المنتجات المباعة</h4>
-                <div className="border border-border rounded-lg overflow-hidden">
-                  <table className="w-full">
+                <div className="border border-border rounded-lg overflow-x-auto">
+                  <table className="w-full table-fixed">
                     <thead className="bg-muted/50">
                       <tr>
-                        <th className="text-right p-3 text-sm font-medium">#</th>
+                        <th className="text-right p-3 text-sm font-medium w-10">#</th>
                         <th className="text-right p-3 text-sm font-medium">المنتج</th>
-                        <th className="text-right p-3 text-sm font-medium">الكمية</th>
-                        <th className="text-right p-3 text-sm font-medium">المرتجع</th>
-                        <th className="text-right p-3 text-sm font-medium">السعر</th>
-                        <th className="text-right p-3 text-sm font-medium">الإجمالي</th>
+                        <th className="text-right p-3 text-sm font-medium w-16">الكمية</th>
+                        <th className="text-right p-3 text-sm font-medium w-20">المرتجع</th>
+                        <th className="text-right p-3 text-sm font-medium w-24">السعر</th>
+                        <th className="text-right p-3 text-sm font-medium w-24">الإجمالي</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2693,14 +2628,14 @@ export default function Sales() {
                         return (
                         <tr
                           key={idx}
-                          className={`border-t border-border align-middle ${extLine ? "border-s-2 border-s-amber-500/45" : ""}`}
+                          className={`border-t border-border align-middle ${extLine ? "bg-amber-500/5" : ""}`}
                         >
-                          <td className="p-3 text-sm">{idx + 1}</td>
+                          <td className={`p-3 text-sm ${extLine ? "border-s-2 border-s-amber-500/45" : ""}`}>{idx + 1}</td>
                           <td className="p-3 text-sm">
-                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                              <span className="font-medium">{item.productName}</span>
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium truncate min-w-0">{item.productName}</span>
                               {extLine && (
-                                <span className="text-[11px] font-normal text-amber-700 dark:text-amber-400 tabular-nums">
+                                <span className="text-[11px] font-normal text-amber-700 dark:text-amber-400 tabular-nums shrink-0">
                                   خارجي
                                 </span>
                               )}
@@ -2709,10 +2644,10 @@ export default function Sales() {
                           <td className="p-3 text-sm">{item.quantity}</td>
                           <td className="p-3 text-sm">
                             {ret > 0 ? (
-                              <div className="flex flex-wrap items-center gap-2">
+                              <div className="flex items-center gap-1">
                                 <span className="text-amber-700 dark:text-amber-400 font-medium">{ret}</span>
                                 {fullyReturned && (
-                                  <Badge variant="outline" className="border-rose-300 bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-400">
+                                  <Badge variant="outline" className="border-rose-300 bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-400 text-[10px] px-1.5 py-0">
                                     ملغاة
                                   </Badge>
                                 )}

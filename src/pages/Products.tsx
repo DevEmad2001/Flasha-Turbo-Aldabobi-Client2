@@ -1,5 +1,5 @@
 import { useState, useRef, useMemo } from "react";
-import { Plus, Search, Filter, History, Edit, Trash2, Package, Loader2, FolderPlus, Upload, RefreshCw, ImageIcon, X, FileSpreadsheet, FileText, LayoutGrid, Table as TableIcon, Download, ChevronDown, AlertTriangle } from "lucide-react";
+import { Plus, Search, Filter, History, Edit, Trash2, Package, Loader2, FolderPlus, Upload, RefreshCw, ImageIcon, X, FileSpreadsheet, FileText, LayoutGrid, Table as TableIcon, Download, ChevronDown, AlertTriangle, Camera, Scan } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -158,6 +158,8 @@ export default function Products() {
   // File input refs
   const addImageInputRef = useRef<HTMLInputElement>(null);
   const editImageInputRef = useRef<HTMLInputElement>(null);
+  const addBarcodeImageRef = useRef<HTMLInputElement>(null);
+  const editBarcodeImageRef = useRef<HTMLInputElement>(null);
 
   // Image preview states
   const [newImagePreview, setNewImagePreview] = useState<string>("");
@@ -166,10 +168,8 @@ export default function Products() {
   const [newProduct, setNewProduct] = useState({
     name: "",
     category: "",
-    priceVip: "",
-    priceMid: "",
-    priceLow: "",
-    minSellPrice: "",
+    price: "",
+    discount: "",
     cost: "",
     stock: "",
     minStock: "",
@@ -181,10 +181,8 @@ export default function Products() {
   const [editProduct, setEditProduct] = useState({
     name: "",
     category: "",
-    priceVip: "",
-    priceMid: "",
-    priceLow: "",
-    minSellPrice: "",
+    price: "",
+    discount: "",
     cost: "",
     stock: "",
     minStock: "",
@@ -257,6 +255,48 @@ export default function Products() {
     setEditProduct({ ...editProduct, barcode: generateBarcode() });
   };
 
+  // Scan barcode from uploaded image (add form)
+  const handleAddBarcodeImageScan = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const imageUrl = URL.createObjectURL(file);
+      const { BrowserMultiFormatReader } = await import('@zxing/library');
+      const reader = new BrowserMultiFormatReader();
+      const result = await reader.decodeFromImageUrl(imageUrl);
+      const code = result.getText() || '';
+      if (code) {
+        setNewProduct({ ...newProduct, barcode: code });
+        toast.success(isRTL ? `تم قراءة الباركود: ${code}` : `Barcode decoded: ${code}`);
+      }
+      URL.revokeObjectURL(imageUrl);
+    } catch {
+      toast.error(isRTL ? 'تعذر قراءة الباركود من الصورة' : 'Could not read barcode from image');
+    }
+    if (addBarcodeImageRef.current) addBarcodeImageRef.current.value = '';
+  };
+
+  // Scan barcode from uploaded image (edit form)
+  const handleEditBarcodeImageScan = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const imageUrl = URL.createObjectURL(file);
+      const { BrowserMultiFormatReader } = await import('@zxing/library');
+      const reader = new BrowserMultiFormatReader();
+      const result = await reader.decodeFromImageUrl(imageUrl);
+      const code = result.getText() || '';
+      if (code) {
+        setEditProduct({ ...editProduct, barcode: code });
+        toast.success(isRTL ? `تم قراءة الباركود: ${code}` : `Barcode decoded: ${code}`);
+      }
+      URL.revokeObjectURL(imageUrl);
+    } catch {
+      toast.error(isRTL ? 'تعذر قراءة الباركود من الصورة' : 'Could not read barcode from image');
+    }
+    if (editBarcodeImageRef.current) editBarcodeImageRef.current.value = '';
+  };
+
   // Fetch products using React Query
   const { data: productsFromApi = [], isLoading, isError } = useQuery({
     queryKey: ['products'],
@@ -284,10 +324,8 @@ export default function Products() {
       setNewProduct({
         name: "",
         category: "",
-        priceVip: "",
-        priceMid: "",
-        priceLow: "",
-        minSellPrice: "",
+        price: "",
+        discount: "",
         cost: "",
         stock: "",
         minStock: "",
@@ -372,10 +410,9 @@ export default function Products() {
       'الفئة': product.category,
       'الباركود': product.barcode || '-',
       'الإصدارات': product.versions?.join('، ') || '-',
-      'سعر VIP (د.أ)': product.priceVip,
-      'سعر متوسط (د.أ)': product.priceMid,
-      'سعر منخفض (د.أ)': product.priceLow,
-      'الحد الأدنى للبيع (د.أ)': product.minSellPrice,
+      'السعر (د.أ)': product.price,
+      'الخصم (%)': product.discount || 0,
+      'السعر النهائي (د.أ)': product.discount > 0 ? (product.price * (1 - product.discount / 100)).toFixed(2) : product.price,
       'سعر التكلفة (د.أ)': product.cost,
       'الكمية': product.stock,
       'الحد الأدنى للمخزون': product.minStock,
@@ -462,10 +499,9 @@ export default function Products() {
           pdfArabic(product.category),
           product.barcode || '-',
           pdfArabic(versionsText || '-'),
-          `${product.priceVip.toFixed(2)} JD`,
-          `${product.priceMid.toFixed(2)} JD`,
-          `${product.priceLow.toFixed(2)} JD`,
-          `${product.minSellPrice.toFixed(2)} JD`,
+          `${product.price.toFixed(2)} JD`,
+          product.discount > 0 ? `${product.discount}%` : '-',
+          `${(product.discount > 0 ? product.price * (1 - product.discount / 100) : product.price).toFixed(2)} JD`,
           `${product.cost.toFixed(2)} JD`,
           product.stock.toString(),
           product.stock <= product.minStock ? 'Low' : 'OK'
@@ -474,7 +510,7 @@ export default function Products() {
 
       // Add centered table with modern styling
       autoTable(doc, {
-        head: [['#', 'Name', 'Cat', 'Barcode', 'VIP', 'Mid', 'Low', 'Min Sell', 'Cost', 'Qty', 'Status']],
+        head: [['#', 'Name', 'Cat', 'Barcode', 'Price', 'Disc%', 'Final', 'Cost', 'Qty', 'Status']],
         body: tableData,
         startY: 52,
         tableWidth: 280,
@@ -572,55 +608,30 @@ export default function Products() {
       return;
     }
 
-    const minSellPriceNum = parseFloat(newProduct.minSellPrice) || 0;
-    if (minSellPriceNum < 0) {
-      toast.error(isRTL ? "الحد الأدنى لسعر البيع لا يمكن أن يكون سالباً" : "Minimum sell price cannot be negative");
-      return;
-    }
-
+    const priceNum = parseFloat(newProduct.price) || 0;
+    const discountNum = parseFloat(newProduct.discount) || 0;
     const stockNum = parseInt(newProduct.stock) || 0;
     const minStockNum = parseInt(newProduct.minStock) || 0;
     const cost = parseFloat(newProduct.cost) || 0;
-    const priceVipNum = parseFloat(newProduct.priceVip) || 0;
-    const priceMidNum = parseFloat(newProduct.priceMid) || 0;
-    const priceLowNum = parseFloat(newProduct.priceLow) || 0;
-    const prices = [priceVipNum, priceMidNum, priceLowNum, minSellPriceNum];
-    if (stockNum < 0 || minStockNum < 0 || cost < 0 || prices.some(p => p < 0)) {
+
+    if (stockNum < 0 || minStockNum < 0 || cost < 0 || priceNum < 0 || discountNum < 0) {
       toast.error(isRTL ? "لا يمكن إدخال قيم سالبة" : "Negative values are not allowed");
+      return;
+    }
+    if (discountNum > 100) {
+      toast.error(isRTL ? "الخصم لا يمكن أن يتجاوز 100%" : "Discount cannot exceed 100%");
       return;
     }
     if (minStockNum > stockNum) {
       toast.error(isRTL ? "الحد الأدنى للمخزون لا يمكن أن يكون أكبر من الكمية المضافة" : "Minimum stock cannot exceed added quantity");
       return;
     }
-    // الحد الأدنى يجب أن يكون أعلى من سعر التكلفة
-    if (minSellPriceNum <= cost) {
-      toast.error(isRTL ? "الحد الأدنى يجب أن يكون أعلى من سعر التكلفة" : "Minimum sell price must be higher than cost");
-      return;
-    }
-    // سعر VIP يجب أن يكون أكبر أو يساوي الحد الأدنى
-    if (priceVipNum < minSellPriceNum) {
-      toast.error(isRTL ? "سعر VIP يجب أن يكون أكبر أو يساوي الحد الأدنى" : "VIP price must be greater than or equal to minimum sell price");
-      return;
-    }
-    // متوسط يجب أن يكون أكبر أو يساوي الحد الأدنى
-    if (priceMidNum < minSellPriceNum) {
-      toast.error(isRTL ? "سعر المتوسط يجب أن يكون أكبر أو يساوي الحد الأدنى" : "Average price must be greater than or equal to minimum sell price");
-      return;
-    }
-    // عادي يجب أن يكون أكبر أو يساوي الحد الأدنى
-    if (priceLowNum < minSellPriceNum) {
-      toast.error(isRTL ? "السعر العادي يجب أن يكون أكبر أو يساوي الحد الأدنى" : "Regular price must be greater than or equal to minimum sell price");
-      return;
-    }
 
     createMutation.mutate({
       name: nameTrimmed,
       category: categoryTrimmed,
-      priceVip: parseFloat(newProduct.priceVip) || 0,
-      priceMid: parseFloat(newProduct.priceMid) || 0,
-      priceLow: parseFloat(newProduct.priceLow) || 0,
-      minSellPrice: parseFloat(newProduct.minSellPrice) || 0,
+      price: priceNum,
+      discount: discountNum,
       cost: parseFloat(newProduct.cost) || 0,
       stock: stockNum,
       minStock: minStockNum,
@@ -629,7 +640,6 @@ export default function Products() {
       versions: newProduct.versions.length > 0 ? newProduct.versions : undefined
     });
     
-    // Clear image preview after submit
     setNewImagePreview("");
   };
 
@@ -648,45 +658,22 @@ export default function Products() {
       return;
     }
 
-    const minSellPriceNum = parseFloat(editProduct.minSellPrice) || 0;
-    if (minSellPriceNum < 0) {
-      toast.error(isRTL ? "الحد الأدنى لسعر البيع لا يمكن أن يكون سالباً" : "Minimum sell price cannot be negative");
-      return;
-    }
-
+    const priceNum = parseFloat(editProduct.price) || 0;
+    const discountNum = parseFloat(editProduct.discount) || 0;
     const stockNum = parseInt(editProduct.stock) || 0;
     const minStockNum = parseInt(editProduct.minStock) || 0;
     const cost = parseFloat(editProduct.cost) || 0;
-    const priceVipNum = parseFloat(editProduct.priceVip) || 0;
-    const priceMidNum = parseFloat(editProduct.priceMid) || 0;
-    const priceLowNum = parseFloat(editProduct.priceLow) || 0;
-    const prices = [priceVipNum, priceMidNum, priceLowNum, minSellPriceNum];
-    if (stockNum < 0 || minStockNum < 0 || cost < 0 || prices.some(p => p < 0)) {
+
+    if (stockNum < 0 || minStockNum < 0 || cost < 0 || priceNum < 0 || discountNum < 0) {
       toast.error(isRTL ? "لا يمكن إدخال قيم سالبة" : "Negative values are not allowed");
+      return;
+    }
+    if (discountNum > 100) {
+      toast.error(isRTL ? "الخصم لا يمكن أن يتجاوز 100%" : "Discount cannot exceed 100%");
       return;
     }
     if (minStockNum > stockNum) {
       toast.error(isRTL ? "الحد الأدنى للمخزون لا يمكن أن يكون أكبر من الكمية" : "Minimum stock cannot exceed quantity");
-      return;
-    }
-    // الحد الأدنى يجب أن يكون أعلى من سعر التكلفة
-    if (minSellPriceNum <= cost) {
-      toast.error(isRTL ? "الحد الأدنى يجب أن يكون أعلى من سعر التكلفة" : "Minimum sell price must be higher than cost");
-      return;
-    }
-    // سعر VIP يجب أن يكون أكبر أو يساوي الحد الأدنى
-    if (priceVipNum < minSellPriceNum) {
-      toast.error(isRTL ? "سعر VIP يجب أن يكون أكبر أو يساوي الحد الأدنى" : "VIP price must be greater than or equal to minimum sell price");
-      return;
-    }
-    // متوسط يجب أن يكون أكبر أو يساوي الحد الأدنى
-    if (priceMidNum < minSellPriceNum) {
-      toast.error(isRTL ? "سعر المتوسط يجب أن يكون أكبر أو يساوي الحد الأدنى" : "Average price must be greater than or equal to minimum sell price");
-      return;
-    }
-    // عادي يجب أن يكون أكبر أو يساوي الحد الأدنى
-    if (priceLowNum < minSellPriceNum) {
-      toast.error(isRTL ? "السعر العادي يجب أن يكون أكبر أو يساوي الحد الأدنى" : "Regular price must be greater than or equal to minimum sell price");
       return;
     }
 
@@ -695,10 +682,8 @@ export default function Products() {
       data: {
         name: nameTrimmed,
         category: categoryTrimmed,
-        priceVip: parseFloat(editProduct.priceVip) || 0,
-        priceMid: parseFloat(editProduct.priceMid) || 0,
-        priceLow: parseFloat(editProduct.priceLow) || 0,
-        minSellPrice: parseFloat(editProduct.minSellPrice) || 0,
+        price: priceNum,
+        discount: discountNum,
         cost: parseFloat(editProduct.cost) || 0,
         stock: stockNum,
         minStock: minStockNum,
@@ -754,10 +739,8 @@ export default function Products() {
     setEditProduct({
       name: product.name,
       category: product.category,
-      priceVip: product.priceVip.toString(),
-      priceMid: product.priceMid.toString(),
-      priceLow: product.priceLow.toString(),
-      minSellPrice: product.minSellPrice.toString(),
+      price: (product.price ?? product.priceVip ?? 0).toString(),
+      discount: (product.discount ?? 0).toString(),
       cost: product.cost.toString(),
       stock: product.stock.toString(),
       minStock: product.minStock.toString(),
@@ -959,66 +942,51 @@ export default function Products() {
                     </Select>
                   </div>
                 </div>
-                {/* Pricing Fields - Compact */}
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <Label className="text-xs">التكلفة (للسعر الحبة الواحدة)</Label>
+                    <Label className="text-xs">{isRTL ? "السعر" : "Price"} *</Label>
                     <Input 
                       type="number"
                       min={0}
-                      value={newProduct.cost}
-                      onChange={(e) => setNewProduct({...newProduct, cost: clampNonNegative(e.target.value)})}
+                      value={newProduct.price}
+                      onChange={(e) => setNewProduct({...newProduct, price: clampNonNegative(e.target.value)})}
                       placeholder="0"
                       className="h-8 text-sm"
                     />
                   </div>
                   <div>
-                    <Label className="text-xs">الحد الأدنى *</Label>
-                    <Input 
-                      type="number"
-                      min={0}
-                      value={newProduct.minSellPrice}
-                      onChange={(e) => setNewProduct({...newProduct, minSellPrice: clampNonNegative(e.target.value)})}
-                      placeholder="0"
-                      className="h-8 text-sm"
-                    />
+                    <Label className="text-xs flex items-center gap-1">
+                      <span>{isRTL ? "الخصم %" : "Discount %"}</span>
+                      {isAdmin && <Badge variant="secondary" className="text-[9px] px-1 py-0 h-4">admin</Badge>}
+                    </Label>
+                    <div className="relative">
+                      <Input 
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={newProduct.discount}
+                        onChange={(e) => setNewProduct({...newProduct, discount: clampNonNegative(e.target.value)})}
+                        placeholder="0"
+                        className="h-8 text-sm pe-6"
+                        disabled={!isAdmin}
+                      />
+                      <span className="absolute end-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
+                    </div>
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <div>
-                    <Label className="text-xs">VIP</Label>
-                    <Input 
-                      type="number"
-                      min={0}
-                      value={newProduct.priceVip}
-                      onChange={(e) => setNewProduct({...newProduct, priceVip: clampNonNegative(e.target.value)})}
-                      placeholder="0"
-                      className="h-8 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs">متوسط</Label>
-                    <Input 
-                      type="number"
-                      min={0}
-                      value={newProduct.priceMid}
-                      onChange={(e) => setNewProduct({...newProduct, priceMid: clampNonNegative(e.target.value)})}
-                      placeholder="0"
-                      className="h-8 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs">عادي</Label>
-                    <Input 
-                      type="number"
-                      min={0}
-                      value={newProduct.priceLow}
-                      onChange={(e) => setNewProduct({...newProduct, priceLow: clampNonNegative(e.target.value)})}
-                      placeholder="0"
-                      className="h-8 text-sm"
-                    />
-                  </div>
-                </div>
+                {(() => {
+                  const p = parseFloat(newProduct.price) || 0;
+                  const d = parseFloat(newProduct.discount) || 0;
+                  if (p <= 0) return null;
+                  const finalPrice = d > 0 ? p * (1 - d / 100) : p;
+                  return (
+                    <p className="text-xs text-muted-foreground text-center">
+                      {isRTL
+                        ? `السعر النهائي: ${finalPrice.toFixed(2)} د.أ`
+                        : `Final price: ${finalPrice.toFixed(2)} JD`}
+                    </p>
+                  );
+                })()}
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <Label className="text-xs">الكمية</Label>
@@ -1049,8 +1017,9 @@ export default function Products() {
                     <Input 
                       value={newProduct.barcode}
                       onChange={(e) => setNewProduct({...newProduct, barcode: e.target.value})}
-                      placeholder={isRTL ? "الباركود" : "Barcode"}
+                      placeholder={isRTL ? "الباركود (أرقام أو نصوص)" : "Barcode (numeric or alphanumeric)"}
                       className="flex-1 h-8 text-sm"
+                      dir="ltr"
                     />
                     <Button 
                       type="button" 
@@ -1058,8 +1027,26 @@ export default function Products() {
                       size="sm"
                       onClick={handleGenerateAddBarcode}
                       className="shrink-0 h-8 px-2"
+                      title={isRTL ? "توليد باركود عشوائي" : "Generate random barcode"}
                     >
                       <RefreshCw size={12} />
+                    </Button>
+                    <input
+                      ref={addBarcodeImageRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleAddBarcodeImageScan}
+                      className="hidden"
+                    />
+                    <Button 
+                      type="button" 
+                      variant="outline" 
+                      size="sm"
+                      onClick={() => addBarcodeImageRef.current?.click()}
+                      className="shrink-0 h-8 px-2"
+                      title={isRTL ? "مسح الباركود من الصورة" : "Scan barcode from image"}
+                    >
+                      <Scan size={12} />
                     </Button>
                   </div>
                 </div>
@@ -1158,7 +1145,7 @@ export default function Products() {
       {/* Products View */}
       {viewMode === 'cards' ? (
         /* Products Grid */
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 transition-all duration-300">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6 transition-all duration-300">
           {filteredProducts.map((product) => (
             <div key={product.id} className="glass-card rounded-xl overflow-hidden group">
               <div className="relative h-48 overflow-hidden bg-muted">
@@ -1175,7 +1162,7 @@ export default function Products() {
                 )}
               </div>
               
-              <div className="p-4 space-y-3">
+              <div className="p-4 space-y-3 min-w-0">
                 <div className="flex items-start gap-2">
                   <Package className="h-5 w-5 text-primary mt-0.5 shrink-0" />
                   <div className="flex-1 min-w-0">
@@ -1197,16 +1184,28 @@ export default function Products() {
                 
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-sm">
-                    <span className="text-amber-500">VIP:</span>
-                    <span className="font-semibold">{product.priceVip} د.أ</span>
+                    <span className="text-primary">{isRTL ? "السعر" : "Price"}:</span>
+                    <span className="font-semibold">{product.price ?? product.priceVip ?? 0} د.أ</span>
                   </div>
+                  {(product.discount ?? 0) > 0 && (
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-orange-500">{isRTL ? "الخصم" : "Discount"}:</span>
+                      <span className="font-semibold text-orange-500">{product.discount}%</span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between text-sm">
-                    <span className="text-primary">متوسط:</span>
-                    <span className="font-semibold">{product.priceMid} د.أ</span>
+                    <span className="text-emerald-600">{isRTL ? "السعر النهائي" : "Final"}:</span>
+                    <span className="font-semibold text-emerald-600">
+                      {(() => {
+                        const base = product.price ?? product.priceVip ?? 0;
+                        const disc = product.discount ?? 0;
+                        return (disc > 0 ? base * (1 - disc / 100) : base).toFixed(2);
+                      })()} د.أ
+                    </span>
                   </div>
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-blue-500">عادي:</span>
-                    <span className="font-semibold">{product.priceLow} د.أ</span>
+                  <div className="flex items-center justify-between text-sm text-muted-foreground">
+                    <span>{isRTL ? "التكلفة" : "Cost"}:</span>
+                    <span>{product.cost} د.أ</span>
                   </div>
                 </div>
                 <div className="text-left">
@@ -1282,10 +1281,10 @@ export default function Products() {
                   <TableHead className="text-right whitespace-nowrap">الصورة</TableHead>
                   <TableHead className="text-right whitespace-nowrap">اسم المنتج</TableHead>
                   <TableHead className="text-right whitespace-nowrap">الفئة</TableHead>
-                  <TableHead className="text-right whitespace-nowrap">VIP</TableHead>
-                  <TableHead className="text-right whitespace-nowrap">متوسط</TableHead>
-                  <TableHead className="text-right whitespace-nowrap">عادي</TableHead>
-                  <TableHead className="text-right whitespace-nowrap">التكلفة (للسعر الحبة الواحدة)</TableHead>
+                  <TableHead className="text-right whitespace-nowrap">{isRTL ? "السعر" : "Price"}</TableHead>
+                  <TableHead className="text-right whitespace-nowrap">{isRTL ? "الخصم" : "Discount"}</TableHead>
+                  <TableHead className="text-right whitespace-nowrap">{isRTL ? "النهائي" : "Final"}</TableHead>
+                  <TableHead className="text-right whitespace-nowrap">{isRTL ? "التكلفة" : "Cost"}</TableHead>
                   <TableHead className="text-right whitespace-nowrap">الكمية</TableHead>
                   <TableHead className="text-right whitespace-nowrap">الحالة</TableHead>
                   <TableHead className="text-right whitespace-nowrap">الإجراءات</TableHead>
@@ -1317,9 +1316,19 @@ export default function Products() {
                     <TableCell>
                       <Badge variant="outline">{product.category}</Badge>
                     </TableCell>
-                    <TableCell className="font-semibold text-amber-500 whitespace-nowrap">{product.priceVip} د.أ</TableCell>
-                    <TableCell className="font-semibold text-primary whitespace-nowrap">{product.priceMid} د.أ</TableCell>
-                    <TableCell className="font-semibold text-blue-500 whitespace-nowrap">{product.priceLow} د.أ</TableCell>
+                    <TableCell className="font-semibold whitespace-nowrap">{product.price ?? product.priceVip ?? 0} د.أ</TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {(product.discount ?? 0) > 0 ? (
+                        <span className="text-orange-500">{product.discount}%</span>
+                      ) : '—'}
+                    </TableCell>
+                    <TableCell className="font-semibold text-emerald-600 whitespace-nowrap">
+                      {(() => {
+                        const base = product.price ?? product.priceVip ?? 0;
+                        const disc = product.discount ?? 0;
+                        return (disc > 0 ? base * (1 - disc / 100) : base).toFixed(2);
+                      })()} د.أ
+                    </TableCell>
                     <TableCell className="text-muted-foreground whitespace-nowrap">{product.cost} د.أ</TableCell>
                     <TableCell className="font-medium">{product.stock}</TableCell>
                     <TableCell>
@@ -1436,9 +1445,39 @@ export default function Products() {
               </Select>
             </div>
             {/* Edit Pricing Fields - Compact Layout */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-2">
               <div>
-                <Label className="text-xs">التكلفة (للسعر الحبة الواحدة)</Label>
+                <Label className="text-xs">{isRTL ? "السعر" : "Price"} *</Label>
+                <Input 
+                  type="number"
+                  min={0}
+                  value={editProduct.price}
+                  onChange={(e) => setEditProduct({...editProduct, price: clampNonNegative(e.target.value)})}
+                  placeholder="0"
+                  className="h-9"
+                />
+              </div>
+              <div>
+                <Label className="text-xs flex items-center gap-1">
+                  <span>{isRTL ? "الخصم %" : "Discount %"}</span>
+                  {isAdmin && <Badge variant="secondary" className="text-[9px] px-1 py-0 h-4">admin</Badge>}
+                </Label>
+                <div className="relative">
+                  <Input 
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={editProduct.discount}
+                    onChange={(e) => setEditProduct({...editProduct, discount: clampNonNegative(e.target.value)})}
+                    placeholder="0"
+                    className="h-9 pe-6"
+                    disabled={!isAdmin}
+                  />
+                  <span className="absolute end-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
+                </div>
+              </div>
+              <div>
+                <Label className="text-xs">{isRTL ? "التكلفة" : "Cost"}</Label>
                 <Input 
                   type="number"
                   min={0}
@@ -1448,52 +1487,21 @@ export default function Products() {
                   className="h-9"
                 />
               </div>
-              <div>
-                <Label className="text-xs">الحد الأدنى للبيع *</Label>
-                <Input 
-                  type="number"
-                  min={0}
-                  value={editProduct.minSellPrice}
-                  onChange={(e) => setEditProduct({...editProduct, minSellPrice: clampNonNegative(e.target.value)})}
-                  placeholder="0"
-                  required
-                  className="h-9"
-                />
-              </div>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <div>
-                <Label className="text-xs">VIP (أرخص)</Label>
-                <Input 
-                  type="number"
-                  min={0}
-                  value={editProduct.priceVip}
-                  onChange={(e) => setEditProduct({...editProduct, priceVip: clampNonNegative(e.target.value)})}
-                  placeholder="0"
-                  className="h-9"
-                />
-              </div>
-              <div>
-                <Label className="text-xs">متوسط</Label>
-                <Input 
-                  type="number"
-                  min={0}
-                  value={editProduct.priceMid}
-                  onChange={(e) => setEditProduct({...editProduct, priceMid: clampNonNegative(e.target.value)})}
-                  placeholder="0"
-                  className="h-9"
-                />
-              </div>
-              <div>
-                <Label className="text-xs">عادي (أغلى)</Label>
-                <Input 
-                  type="number"
-                  min={0}
-                  value={editProduct.priceLow}
-                  onChange={(e) => setEditProduct({...editProduct, priceLow: clampNonNegative(e.target.value)})}
-                  placeholder="0"
-                  className="h-9"
-                />
+                {(() => {
+                  const p = parseFloat(editProduct.price) || 0;
+                  const d = parseFloat(editProduct.discount) || 0;
+                  if (p <= 0) return null;
+                  const finalPrice = d > 0 ? p * (1 - d / 100) : p;
+                  return (
+                    <div className="p-2 bg-muted/30 rounded-md text-center">
+                      <p className="text-xs text-muted-foreground">{isRTL ? "السعر النهائي" : "Final price"}</p>
+                      <p className="font-bold text-emerald-600">{finalPrice.toFixed(2)} د.أ</p>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -1526,8 +1534,9 @@ export default function Products() {
                 <Input 
                   value={editProduct.barcode}
                   onChange={(e) => setEditProduct({...editProduct, barcode: e.target.value})}
-                  placeholder={isRTL ? "رقم الباركود" : "Barcode number"}
+                  placeholder={isRTL ? "الباركود (أرقام أو نصوص)" : "Barcode (numeric or alphanumeric)"}
                   className="flex-1"
+                  dir="ltr"
                 />
                 <Button 
                   type="button" 
@@ -1535,9 +1544,26 @@ export default function Products() {
                   size="sm"
                   onClick={handleGenerateEditBarcode}
                   className="shrink-0 gap-1"
+                  title={isRTL ? "توليد باركود عشوائي" : "Generate random barcode"}
                 >
                   <RefreshCw size={14} />
-                  {isRTL ? "توليد" : "Generate"}
+                </Button>
+                <input
+                  ref={editBarcodeImageRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleEditBarcodeImageScan}
+                  className="hidden"
+                />
+                <Button 
+                  type="button" 
+                  variant="outline" 
+                  size="sm"
+                  onClick={() => editBarcodeImageRef.current?.click()}
+                  className="shrink-0"
+                  title={isRTL ? "مسح الباركود من الصورة" : "Scan barcode from image"}
+                >
+                  <Scan size={14} />
                 </Button>
               </div>
             </div>

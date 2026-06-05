@@ -1,0 +1,45 @@
+export interface LostItem {
+  id: string;
+  productId: string;
+  productName: string;
+  quantity: number;
+  dateLost: string;
+  notes: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+import { API_BASE_URL } from './config';
+
+export const getLostItems = async (): Promise<LostItem[]> => {
+  const response = await fetch(`${API_BASE_URL}/lost-items`);
+  if (!response.ok) return [];
+  return response.json();
+};
+
+export const createLostItem = async (item: Omit<LostItem, 'id' | 'createdAt'>): Promise<LostItem> => {
+  const response = await fetch(`${API_BASE_URL}/lost-items`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(item),
+  });
+  if (!response.ok) throw new Error('Failed to create lost item');
+  return response.json();
+};
+
+export const updateLostItem = async (id: string, item: Partial<LostItem>): Promise<LostItem> => {
+  const response = await fetch(`${API_BASE_URL}/lost-items/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(item),
+  });
+  if (!response.ok) throw new Error('Failed to update lost item');
+  return response.json();
+};
+
+export const deleteLostItem = async (id: string): Promise<void> => {
+  const response = await fetch(`${API_BASE_URL}/lost-items/${id}`, {
+    method: 'DELETE',
+  });
+  if (!response.ok) throw new Error('Failed to delete lost item');
+};
