@@ -171,6 +171,7 @@ export default function Products() {
     price: "",
     discount: "",
     cost: "",
+    minSellPrice: "",
     stock: "",
     minStock: "",
     barcode: "",
@@ -184,6 +185,7 @@ export default function Products() {
     price: "",
     discount: "",
     cost: "",
+    minSellPrice: "",
     stock: "",
     minStock: "",
     barcode: "",
@@ -327,6 +329,7 @@ export default function Products() {
         price: "",
         discount: "",
         cost: "",
+        minSellPrice: "",
         stock: "",
         minStock: "",
         barcode: "",
@@ -613,8 +616,9 @@ export default function Products() {
     const stockNum = parseInt(newProduct.stock) || 0;
     const minStockNum = parseInt(newProduct.minStock) || 0;
     const cost = parseFloat(newProduct.cost) || 0;
+    const minSellPrice = parseFloat(newProduct.minSellPrice) || 0;
 
-    if (stockNum < 0 || minStockNum < 0 || cost < 0 || priceNum < 0 || discountNum < 0) {
+    if (stockNum < 0 || minStockNum < 0 || cost < 0 || minSellPrice < 0 || priceNum < 0 || discountNum < 0) {
       toast.error(isRTL ? "لا يمكن إدخال قيم سالبة" : "Negative values are not allowed");
       return;
     }
@@ -633,6 +637,7 @@ export default function Products() {
       price: priceNum,
       discount: discountNum,
       cost: parseFloat(newProduct.cost) || 0,
+      minSellPrice: parseFloat(newProduct.minSellPrice) || 0,
       stock: stockNum,
       minStock: minStockNum,
       barcode: newProduct.barcode,
@@ -663,8 +668,9 @@ export default function Products() {
     const stockNum = parseInt(editProduct.stock) || 0;
     const minStockNum = parseInt(editProduct.minStock) || 0;
     const cost = parseFloat(editProduct.cost) || 0;
+    const minSellPrice = parseFloat(editProduct.minSellPrice) || 0;
 
-    if (stockNum < 0 || minStockNum < 0 || cost < 0 || priceNum < 0 || discountNum < 0) {
+    if (stockNum < 0 || minStockNum < 0 || cost < 0 || minSellPrice < 0 || priceNum < 0 || discountNum < 0) {
       toast.error(isRTL ? "لا يمكن إدخال قيم سالبة" : "Negative values are not allowed");
       return;
     }
@@ -685,6 +691,7 @@ export default function Products() {
         price: priceNum,
         discount: discountNum,
         cost: parseFloat(editProduct.cost) || 0,
+        minSellPrice: parseFloat(editProduct.minSellPrice) || 0,
         stock: stockNum,
         minStock: minStockNum,
         barcode: editProduct.barcode,
@@ -742,6 +749,7 @@ export default function Products() {
       price: (product.price ?? product.priceVip ?? 0).toString(),
       discount: (product.discount ?? 0).toString(),
       cost: product.cost.toString(),
+      minSellPrice: (product.minSellPrice ?? 0).toString(),
       stock: product.stock.toString(),
       minStock: product.minStock.toString(),
       barcode: product.barcode || "",
@@ -942,73 +950,70 @@ export default function Products() {
                     </Select>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <Label className="text-xs">{isRTL ? "السعر" : "Price"} *</Label>
-                    <Input 
-                      type="number"
-                      min={0}
-                      value={newProduct.price}
-                      onChange={(e) => setNewProduct({...newProduct, price: clampNonNegative(e.target.value)})}
-                      placeholder="0"
-                      className="h-8 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs flex items-center gap-1">
-                      <span>{isRTL ? "الخصم %" : "Discount %"}</span>
-                      {isAdmin && <Badge variant="secondary" className="text-[9px] px-1 py-0 h-4">admin</Badge>}
-                    </Label>
-                    <div className="relative">
+                {/* === 5 Pricing & Inventory Fields === */}
+                <div className="border border-border rounded-lg p-3 space-y-3 bg-muted/20">
+                  <p className="text-xs font-semibold text-muted-foreground">التسعير والمخزون</p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <Label className="text-xs">سعر التكلفة</Label>
                       <Input 
                         type="number"
                         min={0}
-                        max={100}
-                        value={newProduct.discount}
-                        onChange={(e) => setNewProduct({...newProduct, discount: clampNonNegative(e.target.value)})}
-                        placeholder="0"
-                        className="h-8 text-sm pe-6"
-                        disabled={!isAdmin}
+                        step="0.01"
+                        value={newProduct.cost}
+                        onChange={(e) => setNewProduct({...newProduct, cost: clampNonNegative(e.target.value)})}
+                        placeholder="0.00"
+                        className="h-8 text-sm"
                       />
-                      <span className="absolute end-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
+                    </div>
+                    <div>
+                      <Label className="text-xs">الحد الأدنى للبيع</Label>
+                      <Input 
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={newProduct.minSellPrice}
+                        onChange={(e) => setNewProduct({...newProduct, minSellPrice: clampNonNegative(e.target.value)})}
+                        placeholder="0.00"
+                        className="h-8 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-xs">سعر البيع *</Label>
+                      <Input 
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={newProduct.price}
+                        onChange={(e) => setNewProduct({...newProduct, price: clampNonNegative(e.target.value)})}
+                        placeholder="0.00"
+                        className="h-8 text-sm"
+                      />
                     </div>
                   </div>
-                </div>
-                {(() => {
-                  const p = parseFloat(newProduct.price) || 0;
-                  const d = parseFloat(newProduct.discount) || 0;
-                  if (p <= 0) return null;
-                  const finalPrice = d > 0 ? p * (1 - d / 100) : p;
-                  return (
-                    <p className="text-xs text-muted-foreground text-center">
-                      {isRTL
-                        ? `السعر النهائي: ${finalPrice.toFixed(2)} د.أ`
-                        : `Final price: ${finalPrice.toFixed(2)} JD`}
-                    </p>
-                  );
-                })()}
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <Label className="text-xs">الكمية</Label>
-                    <Input 
-                      type="number"
-                      min={0}
-                      value={newProduct.stock}
-                      onChange={(e) => setNewProduct({...newProduct, stock: clampNonNegative(e.target.value, true)})}
-                      placeholder="0"
-                      className="h-8 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs">أدنى مخزون</Label>
-                    <Input 
-                      type="number"
-                      min={0}
-                      value={newProduct.minStock}
-                      onChange={(e) => setNewProduct({...newProduct, minStock: clampNonNegative(e.target.value, true)})}
-                      placeholder="0"
-                      className="h-8 text-sm"
-                    />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <Label className="text-xs">الكمية</Label>
+                      <Input 
+                        type="number"
+                        min={0}
+                        value={newProduct.stock}
+                        onChange={(e) => setNewProduct({...newProduct, stock: clampNonNegative(e.target.value, true)})}
+                        placeholder="0"
+                        className="h-8 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-xs">الحد الأدنى للمخزون</Label>
+                      <Input 
+                        type="number"
+                        min={0}
+                        value={newProduct.minStock}
+                        onChange={(e) => setNewProduct({...newProduct, minStock: clampNonNegative(e.target.value, true)})}
+                        placeholder="0"
+                        className="h-8 text-sm"
+                      />
+                    </div>
                   </div>
                 </div>
                 <div>
@@ -1444,89 +1449,102 @@ export default function Products() {
                 </SelectContent>
               </Select>
             </div>
-            {/* Edit Pricing Fields - Compact Layout */}
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <Label className="text-xs">{isRTL ? "السعر" : "Price"} *</Label>
-                <Input 
-                  type="number"
-                  min={0}
-                  value={editProduct.price}
-                  onChange={(e) => setEditProduct({...editProduct, price: clampNonNegative(e.target.value)})}
-                  placeholder="0"
-                  className="h-9"
-                />
-              </div>
-              <div>
-                <Label className="text-xs flex items-center gap-1">
-                  <span>{isRTL ? "الخصم %" : "Discount %"}</span>
-                  {isAdmin && <Badge variant="secondary" className="text-[9px] px-1 py-0 h-4">admin</Badge>}
-                </Label>
-                <div className="relative">
+            {/* Edit Pricing Fields */}
+            <div className="border border-border rounded-lg p-3 space-y-3 bg-muted/20">
+              <p className="text-xs font-semibold text-muted-foreground">التسعير والمخزون</p>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <Label className="text-xs">سعر التكلفة</Label>
                   <Input 
                     type="number"
                     min={0}
-                    max={100}
-                    value={editProduct.discount}
-                    onChange={(e) => setEditProduct({...editProduct, discount: clampNonNegative(e.target.value)})}
+                    step="0.01"
+                    value={editProduct.cost}
+                    onChange={(e) => setEditProduct({...editProduct, cost: clampNonNegative(e.target.value)})}
                     placeholder="0"
-                    className="h-9 pe-6"
-                    disabled={!isAdmin}
+                    className="h-9"
                   />
-                  <span className="absolute end-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
+                </div>
+                <div>
+                  <Label className="text-xs">الحد الأدنى للبيع</Label>
+                  <Input 
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={editProduct.minSellPrice}
+                    onChange={(e) => setEditProduct({...editProduct, minSellPrice: clampNonNegative(e.target.value)})}
+                    placeholder="0"
+                    className="h-9"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">سعر البيع *</Label>
+                  <Input 
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={editProduct.price}
+                    onChange={(e) => setEditProduct({...editProduct, price: clampNonNegative(e.target.value)})}
+                    placeholder="0"
+                    className="h-9"
+                  />
                 </div>
               </div>
-              <div>
-                <Label className="text-xs">{isRTL ? "التكلفة" : "Cost"}</Label>
-                <Input 
-                  type="number"
-                  min={0}
-                  value={editProduct.cost}
-                  onChange={(e) => setEditProduct({...editProduct, cost: clampNonNegative(e.target.value)})}
-                  placeholder="0"
-                  className="h-9"
-                />
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <Label className="text-xs flex items-center gap-1">
+                    <span>{isRTL ? "الخصم %" : "Discount %"}</span>
+                    {isAdmin && <Badge variant="secondary" className="text-[9px] px-1 py-0 h-4">admin</Badge>}
+                  </Label>
+                  <div className="relative">
+                    <Input 
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={editProduct.discount}
+                      onChange={(e) => setEditProduct({...editProduct, discount: clampNonNegative(e.target.value)})}
+                      placeholder="0"
+                      className="h-9 pe-6"
+                      disabled={!isAdmin}
+                    />
+                    <span className="absolute end-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
+                  </div>
+                </div>
+                <div>
+                  <Label className="text-xs">الكمية</Label>
+                  <Input 
+                    type="number"
+                    min={0}
+                    value={editProduct.stock}
+                    onChange={(e) => setEditProduct({...editProduct, stock: clampNonNegative(e.target.value, true)})}
+                    placeholder="0"
+                    className="h-9"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">الحد الأدنى للمخزون</Label>
+                  <Input 
+                    type="number"
+                    min={0}
+                    value={editProduct.minStock}
+                    onChange={(e) => setEditProduct({...editProduct, minStock: clampNonNegative(e.target.value, true)})}
+                    placeholder="0"
+                    className="h-9"
+                  />
+                </div>
               </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                {(() => {
-                  const p = parseFloat(editProduct.price) || 0;
-                  const d = parseFloat(editProduct.discount) || 0;
-                  if (p <= 0) return null;
-                  const finalPrice = d > 0 ? p * (1 - d / 100) : p;
-                  return (
-                    <div className="p-2 bg-muted/30 rounded-md text-center">
-                      <p className="text-xs text-muted-foreground">{isRTL ? "السعر النهائي" : "Final price"}</p>
-                      <p className="font-bold text-emerald-600">{finalPrice.toFixed(2)} د.أ</p>
-                    </div>
-                  );
-                })()}
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label className="text-xs">الكمية</Label>
-                <Input 
-                  type="number"
-                  min={0}
-                  value={editProduct.stock}
-                  onChange={(e) => setEditProduct({...editProduct, stock: clampNonNegative(e.target.value, true)})}
-                  placeholder="0"
-                  className="h-9"
-                />
-              </div>
-              <div>
-                <Label className="text-xs">أدنى مخزون</Label>
-                <Input 
-                  type="number"
-                  min={0}
-                  value={editProduct.minStock}
-                  onChange={(e) => setEditProduct({...editProduct, minStock: clampNonNegative(e.target.value, true)})}
-                  placeholder="0"
-                  className="h-9"
-                />
-              </div>
+              {(() => {
+                const p = parseFloat(editProduct.price) || 0;
+                const d = parseFloat(editProduct.discount) || 0;
+                if (p <= 0) return null;
+                const finalPrice = d > 0 ? p * (1 - d / 100) : p;
+                return (
+                  <div className="p-2 bg-muted/30 rounded-md text-center">
+                    <p className="text-xs text-muted-foreground">{isRTL ? "السعر النهائي" : "Final price"}</p>
+                    <p className="font-bold text-emerald-600">{finalPrice.toFixed(2)} د.أ</p>
+                  </div>
+                );
+              })()}
             </div>
             <div>
               <Label>{t.barcode[language]}</Label>
