@@ -85,21 +85,74 @@ export default function DailySalesSummary() {
 
   const exportToExcel = () => {
     if (sales.length === 0) return;
-    const exportData = sales.map((s) => ({
+    const wb = XLSX.utils.book_new();
+
+    const payType = (s: (typeof sales)[number]) => {
+      const raw = s.paymentType || s.paymentMethod || "";
+      const map: Record<string, string> = {
+        cash: isRTL ? "نقدي" : "Cash",
+        card: isRTL ? "بطاقة" : "Card",
+        credit: isRTL ? "ذمة" : "Credit",
+        installment: isRTL ? "تقسيط" : "Installment",
+        split: isRTL ? "مقسّم" : "Split",
+        كاش: isRTL ? "نقدي" : "Cash",
+        فيزا: isRTL ? "بطاقة" : "Card",
+        "تقسيط ذمة": isRTL ? "ذمة" : "Credit",
+        محفظة: isRTL ? "محفظة" : "Wallet",
+      };
+      return map[raw] || raw || "—";
+    };
+
+    const summaryData = sales.map((s) => ({
       [isRTL ? "رقم الفاتورة" : "Invoice #"]: s.id,
       [isRTL ? "العميل" : "Customer"]: s.customer?.name || s.customerName || "—",
-      [isRTL ? "طريقة الدفع" : "Payment"]: s.paymentType || s.paymentMethod || "—",
+      [isRTL ? "الموظف" : "Employee"]: s.employeeName || "—",
+      [isRTL ? "طريقة الدفع" : "Payment"]: payType(s),
+      [isRTL ? "الإجمالي قبل الخصم" : "Subtotal"]: ((s as { discount_amount?: number }).discount_amount
+        ? (Number(s.total) || 0) + (Number((s as { discount_amount?: number }).discount_amount) || 0)
+        : Number(s.total) || 0),
+      [isRTL ? "قيمة الخصم" : "Discount"]: (s as { discount_amount?: number }).discount_amount ?? 0,
+      [isRTL ? "نسبة الخصم" : "Discount %"]: (s as { discount_percentage?: number }).discount_percentage ?? 0,
       [isRTL ? "الإجمالي" : "Total"]: s.total,
       [isRTL ? "المدفوع" : "Paid"]: s.paidAmount ?? 0,
       [isRTL ? "المتبقي" : "Remaining"]: s.remainingAmount ?? 0,
       [isRTL ? "التاريخ" : "Date"]: s.date || s.createdAt?.slice(0, 10) || "—",
     }));
-    const ws = XLSX.utils.json_to_sheet(exportData);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, isRTL ? "فواتير اليوم" : "Daily Invoices");
-    const maxWidth = 25;
-    const colWidths = Object.keys(exportData[0] || {}).map(() => ({ wch: maxWidth }));
-    ws["!cols"] = colWidths;
+    const ws = XLSX.utils.json_to_sheet(summaryData);
+    XLSX.utils.book_append_sheet(wb, ws, isRTL ? "ملخص الفواتير" : "Invoice Summary");
+    ws["!cols"] = Object.keys(summaryData[0] || {}).map(() => ({ wch: 22 }));
+
+    const itemsData: Record<string, string | number>[] = [];
+    for (const s of sales) {
+      const items = s.products || s.items || [];
+      if (items.length === 0) {
+        itemsData.push({
+          [isRTL ? "رقم الفاتورة" : "Invoice #"]: s.id,
+          [isRTL ? "العميل" : "Customer"]: s.customer?.name || s.customerName || "—",
+          [isRTL ? "المنتج" : "Product"]: "—",
+          [isRTL ? "الكمية" : "Qty"]: 0,
+          [isRTL ? "السعر" : "Price"]: "",
+          [isRTL ? "الإجمالي" : "Total"]: s.total,
+        });
+      } else {
+        for (const item of items) {
+          itemsData.push({
+            [isRTL ? "رقم الفاتورة" : "Invoice #"]: s.id,
+            [isRTL ? "العميل" : "Customer"]: s.customer?.name || s.customerName || "—",
+            [isRTL ? "المنتج" : "Product"]: (item as { productName?: string }).productName || (item as { name?: string }).name || "—",
+            [isRTL ? "الكمية" : "Qty"]: Number((item as { quantity?: number }).quantity) || 0,
+            [isRTL ? "السعر" : "Price"]: Number((item as { sellingPrice?: number }).sellingPrice || (item as { price?: number }).price) || 0,
+            [isRTL ? "الإجمالي" : "Total"]: s.total,
+          });
+        }
+      }
+    }
+    if (itemsData.length > 0) {
+      const ws2 = XLSX.utils.json_to_sheet(itemsData);
+      XLSX.utils.book_append_sheet(wb, ws2, isRTL ? "بنود الفواتير" : "Invoice Items");
+      ws2["!cols"] = Object.keys(itemsData[0] || {}).map(() => ({ wch: 22 }));
+    }
+
     XLSX.writeFile(wb, `FLASHA_DailySales_${date}.xlsx`);
   };
 
