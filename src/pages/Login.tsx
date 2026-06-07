@@ -45,31 +45,35 @@ const Login = () => {
 
   return (
     <div 
-      className="flex min-h-dvh w-full max-w-full items-center justify-center bg-gradient-to-br from-background via-background to-primary/5 p-3 sm:p-4"
+      className="relative flex min-h-dvh w-full max-w-full items-center justify-center bg-gradient-to-br from-background via-background to-primary/5 p-3 sm:p-4 overflow-hidden"
       dir={isRTL ? "rtl" : "ltr"}
     >
-      {/* Background decorations */}
+      {/* Animated background particles */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div className="absolute -top-40 -right-40 w-80 h-80 bg-primary/10 rounded-full blur-3xl animate-pulse-soft" />
         <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-accent/10 rounded-full blur-3xl animate-pulse-soft animation-delay-200" />
+        <div className="absolute top-1/3 -left-20 w-40 h-40 bg-primary/5 rounded-full blur-2xl animate-float" />
+        <div className="absolute bottom-1/4 -right-16 w-32 h-32 bg-accent/5 rounded-full blur-2xl animate-float animation-delay-200" />
       </div>
 
       {/* Theme and Language toggles */}
-      <div className="absolute top-4 left-4 flex gap-2">
+      <div className="absolute top-4 left-4 flex gap-2 z-20">
         <ThemeToggle />
         <LanguageToggle />
       </div>
 
       <Card className="w-full max-w-md glass-card animate-scale-in relative z-10">
         <CardHeader className="text-center space-y-4">
-          <div className="flex flex-col items-center gap-2">
-            <img 
-              src={flashaIcon} 
-              alt="FLASHA" 
-              className="h-16 w-16 object-contain drop-shadow-[0_4px_12px_rgba(33,150,243,0.3)]"
-            />
+          <div className="flex flex-col items-center gap-2 animate-float">
+            <div className="relative animate-glow-pulse rounded-full">
+              <img 
+                src={flashaIcon} 
+                alt="FLASHA" 
+                className="h-16 w-16 object-contain relative z-10"
+              />
+            </div>
             <div className="flex flex-col leading-tight">
-              <span className="text-xl font-black tracking-[6px] bg-gradient-to-b from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">
+              <span className="text-xl font-black tracking-[6px] bg-gradient-to-r from-white via-slate-200 to-slate-400 bg-clip-text text-transparent bg-[length:200%_auto] animate-shimmer">
                 FLASHA
               </span>
               <span className="text-[10px] font-medium text-muted-foreground tracking-[3px] uppercase">
@@ -77,15 +81,15 @@ const Login = () => {
               </span>
             </div>
           </div>
-          <CardTitle className="text-2xl font-bold gradient-text">
+          <CardTitle className="text-2xl font-bold gradient-text animate-fade-in-up" style={{ animationDelay: "0.1s" }}>
             {t("تسجيل الدخول", "Login")}
           </CardTitle>
-          <CardDescription className="text-muted-foreground">
+          <CardDescription className="text-muted-foreground animate-fade-in-up" style={{ animationDelay: "0.15s" }}>
             {t("أدخل بياناتك للوصول إلى حسابك", "Enter your credentials to access your account")}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleLogin} className="space-y-6">
+          <form onSubmit={handleLogin} className="space-y-6 animate-fade-in-up" style={{ animationDelay: "0.2s" }}>
             <div className="space-y-2">
               <Label htmlFor="username" className="flex items-center gap-2">
                 <User size={16} className="text-primary" />
@@ -97,7 +101,7 @@ const Login = () => {
                 placeholder={t("أدخل اسم المستخدم", "Enter your username")}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className="input-modern"
+                className="input-modern transition-shadow duration-300 focus:shadow-[0_0_0_3px_rgba(59,130,246,0.15)]"
                 required
                 disabled={isLoading}
               />
@@ -115,7 +119,7 @@ const Login = () => {
                   placeholder={t("أدخل كلمة المرور", "Enter your password")}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="input-modern"
+                  className="input-modern transition-shadow duration-300 focus:shadow-[0_0_0_3px_rgba(59,130,246,0.15)]"
                   required
                   disabled={isLoading}
                 />
@@ -129,7 +133,8 @@ const Login = () => {
               </div>
             </div>
 
-            <Button type="submit" className="w-full btn-primary group" disabled={isLoading}>
+            <Button type="submit" className="w-full btn-primary group relative overflow-hidden" disabled={isLoading}>
+              <span className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-700" />
               {isLoading ? (
                 <Loader2 size={18} className="animate-spin" />
               ) : (
