@@ -706,8 +706,15 @@ const ready = (async () => {
   await ensureColumn('sale_payments', 'dueAfterPayment', 'dueAfterPayment NVARCHAR(50)');
   await ensureColumn('sale_payments', 'payMethod', 'payMethod NVARCHAR(50)');
   await ensureColumn('sales', 'mainStockSale', 'mainStockSale INT');
+  await ensureColumn('sales', 'discount_percentage', 'discount_percentage FLOAT DEFAULT 0');
+  await ensureColumn('sales', 'discount_amount', 'discount_amount FLOAT DEFAULT 0');
+  await ensureColumn('sales', 'final_total', 'final_total FLOAT DEFAULT 0');
   await ensureColumn('customers', 'totalPurchases', 'totalPurchases FLOAT DEFAULT 0');
   await ensureColumn('customers', 'lastPurchaseDate', 'lastPurchaseDate NVARCHAR(50)');
+  await ensureColumn('customers', 'shopName', 'shopName NVARCHAR(255)');
+
+  await ensureColumn('lost_items', 'status', 'status NVARCHAR(50) DEFAULT \'missing\'');
+  await pool.request().query("UPDATE lost_items SET status = 'missing' WHERE status IS NULL");
 
   await ensureUniqueIndex('ux_employee_warehouses_employee_product', 'employee_warehouses', 'employeeId, productId');
   await ensureIndex('idx_sale_items_sale', 'sale_items', 'saleId');

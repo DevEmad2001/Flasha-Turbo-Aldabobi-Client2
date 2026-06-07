@@ -10,6 +10,9 @@ export interface Sale {
   createdAt?: string;
   total: number;
   discount?: number;
+  discount_percentage?: number;
+  discount_amount?: number;
+  final_total?: number;
   paymentMethod?: string;
   paidAmount?: number;
   remainingAmount?: number;

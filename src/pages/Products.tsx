@@ -34,6 +34,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { getCategories, createCategory, deleteCategory } from "@/api/categories";
 import { toast } from "sonner";
 import VersionInput from "@/components/VersionInput";
+import BarcodeScannerModal from "@/components/BarcodeScannerModal";
 import { ProductImageCarousel } from "@/components/ProductImageCarousel";
 import {
   Table,
@@ -160,6 +161,7 @@ export default function Products() {
   const editImageInputRef = useRef<HTMLInputElement>(null);
   const addBarcodeImageRef = useRef<HTMLInputElement>(null);
   const editBarcodeImageRef = useRef<HTMLInputElement>(null);
+  const [scannerTarget, setScannerTarget] = useState<"add" | "edit" | null>(null);
 
   // Image preview states
   const [newImagePreview, setNewImagePreview] = useState<string>("");
@@ -1036,6 +1038,16 @@ export default function Products() {
                     >
                       <RefreshCw size={12} />
                     </Button>
+                    <Button 
+                      type="button" 
+                      variant="outline" 
+                      size="sm"
+                      onClick={() => setScannerTarget("add")}
+                      className="shrink-0 h-8 px-2"
+                      title={isRTL ? "مسح الباركود بالكاميرا" : "Scan barcode with camera"}
+                    >
+                      <Camera size={12} />
+                    </Button>
                     <input
                       ref={addBarcodeImageRef}
                       type="file"
@@ -1566,6 +1578,16 @@ export default function Products() {
                 >
                   <RefreshCw size={14} />
                 </Button>
+                <Button 
+                  type="button" 
+                  variant="outline" 
+                  size="sm"
+                  onClick={() => setScannerTarget("edit")}
+                  className="shrink-0"
+                  title={isRTL ? "مسح الباركود بالكاميرا" : "Scan barcode with camera"}
+                >
+                  <Camera size={14} />
+                </Button>
                 <input
                   ref={editBarcodeImageRef}
                   type="file"
@@ -1747,6 +1769,19 @@ export default function Products() {
           )}
         </DialogContent>
       </Dialog>
+
+      <BarcodeScannerModal
+        open={scannerTarget !== null}
+        onClose={() => setScannerTarget(null)}
+        onDetect={(code) => {
+          if (scannerTarget === "add") {
+            setNewProduct({ ...newProduct, barcode: code });
+          } else if (scannerTarget === "edit") {
+            setEditProduct({ ...editProduct, barcode: code });
+          }
+          setScannerTarget(null);
+        }}
+      />
       </div>
     </div>
   );

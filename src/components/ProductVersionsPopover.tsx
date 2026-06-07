@@ -46,35 +46,29 @@ export const ProductVersionsPopover: React.FC<ProductVersionsPopoverProps> = ({
     }
   };
 
-  // If no versions and no add button, just render children
-  if ((!versions || versions.length === 0) && !showAddButton) {
-    return <>{children}</>;
-  }
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <div className="cursor-pointer">{children}</div>
-      </PopoverTrigger>
-      <PopoverContent 
-        side={side} 
-        className="w-72 p-3" 
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="space-y-3">
-          {/* Product Name with Price */}
-          <div className="flex items-center justify-between pb-2 border-b border-border">
-            <div className="flex items-center gap-2">
-              <Package className="text-primary" size={18} />
-              <h4 className="font-semibold text-sm">{productName}</h4>
+  // If has versions, show popover for version info; otherwise add directly
+  if (versions && versions.length > 0) {
+    return (
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <div className="cursor-pointer">{children}</div>
+        </PopoverTrigger>
+        <PopoverContent 
+          side={side} 
+          className="w-72 p-3" 
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="space-y-3">
+            <div className="flex items-center justify-between pb-2 border-b border-border">
+              <div className="flex items-center gap-2">
+                <Package className="text-primary" size={18} />
+                <h4 className="font-semibold text-sm">{productName}</h4>
+              </div>
+              {price !== undefined && (
+                <span className="text-primary font-bold text-sm">{price} د.أ</span>
+              )}
             </div>
-            {price !== undefined && (
-              <span className="text-primary font-bold text-sm">{price} د.أ</span>
-            )}
-          </div>
-          
-          {/* Versions */}
-          {versions && versions.length > 0 && (
+            
             <div>
               <p className="text-xs text-muted-foreground mb-2">
                 الإصدارات المتوافقة ({versions.length})
@@ -91,23 +85,33 @@ export const ProductVersionsPopover: React.FC<ProductVersionsPopoverProps> = ({
                 ))}
               </div>
             </div>
-          )}
 
-          {/* Add Button */}
-          {showAddButton && onAdd && (
-            <Button 
-              onClick={handleAdd}
-              className="w-full h-9 gap-2"
-              size="sm"
-            >
-              <Plus size={16} />
-              إضافة للسلة
-            </Button>
-          )}
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
+            {showAddButton && onAdd && (
+              <Button 
+                onClick={handleAdd}
+                className="w-full h-9 gap-2"
+                size="sm"
+              >
+                <Plus size={16} />
+                إضافة للسلة
+              </Button>
+            )}
+          </div>
+        </PopoverContent>
+      </Popover>
+    );
+  }
+
+  // No versions: add directly on click when stock available
+  if (showAddButton && onAdd) {
+    return (
+      <div className="cursor-pointer" onClick={() => { onAdd(); }}>
+        {children}
+      </div>
+    );
+  }
+
+  return <>{children}</>;
 };
 
 // Helper component to display colored inline versions (for list items)

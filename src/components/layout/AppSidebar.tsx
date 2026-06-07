@@ -74,6 +74,7 @@ const menuItems: MenuItem[] = [
   { titleAr: "ملخص مبيعات اليوم", titleEn: "Daily Sales", url: "/daily-sales-summary", icon: CalendarDays, permission: "view_daily_sales_summary" },
   { titleAr: "الإشعارات", titleEn: "Notifications", url: "/notifications", icon: Bell, permission: "view_notifications" },
   { titleAr: "الشراء الخارجي", titleEn: "External Purchase", url: "/external-purchase", icon: ShoppingBag, permission: "view_external_purchase" },
+  { titleAr: "العملاء", titleEn: "Customers", url: "/customers", icon: Users, permission: "view_customers" },
   { titleAr: "طلبات العملاء", titleEn: "Customer Requests", url: "/customer-requests", icon: FileText, permission: "view_customer_requests" },
   { titleAr: "المصروفات", titleEn: "Expenses", url: "/expenses", icon: Wallet, permission: "view_expenses" },
   { titleAr: "فئات المصروفات", titleEn: "Expense Categories", url: "/expense-categories", icon: Tags, permission: "view_expenses" },

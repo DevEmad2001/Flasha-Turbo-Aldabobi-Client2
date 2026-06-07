@@ -167,6 +167,11 @@ if (!isSqlServer) {
   ensureColumn('sale_payments', 'dueAfterPayment TEXT');
   ensureColumn('sale_payments', 'payMethod TEXT');
   ensureColumn('sales', 'mainStockSale INTEGER');
+  ensureColumn('sales', 'discount_percentage REAL DEFAULT 0');
+  ensureColumn('sales', 'discount_amount REAL DEFAULT 0');
+  ensureColumn('sales', 'final_total REAL DEFAULT 0');
+  ensureColumn('lost_items', 'status TEXT DEFAULT \'missing\'');
+  ensureColumn('customers', 'shopName TEXT');
 }
 // SQL Server: عمود mainStockSale يُضاف داخل database-sqlserver.js بعد pool.connect() — لا تستدعِ ensureColumn هنا.
 
@@ -1116,11 +1121,19 @@ app.post('/sales', (req, res) => {
     createdAt,
     dueDate,
     lastPaymentDate,
+    discount_percentage,
+    discount_amount,
+    final_total,
   } = req.body;
   const createdTs = createdAt || new Date().toISOString();
   const paid = Number(paidAmount) || 0;
   const rem = Number(remainingAmount) || 0;
   const initLastPay = lastPaymentDate || (paid > 0 ? createdTs : null);
+
+  // Validate discount server-side (frontend does the calculation)
+  const pct = Math.max(0, Math.min(100, Number(discount_percentage) || 0));
+  const dbDiscountAmount = Math.max(0, Number(discount_amount) || 0);
+  const dbFinalTotal = Math.max(0, Number(final_total) || 0);
 
   db.get(
     'SELECT role FROM employees WHERE CAST(id AS TEXT) = CAST(? AS TEXT)',
@@ -1130,10 +1143,10 @@ app.post('/sales', (req, res) => {
       const sellerIsAdmin = isAdminEmployeeRole(empRow?.role);
 
       const mainFlag = sellerIsAdmin ? 1 : 0;
-      const sql = `INSERT INTO sales (total, discount, paymentMethod, paidAmount, remainingAmount, employeeId, employeeName, customerId, customerName, createdAt, dueDate, lastPaymentDate, mainStockSale) 
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+      const sql = `INSERT INTO sales (total, discount, paymentMethod, paidAmount, remainingAmount, employeeId, employeeName, customerId, customerName, createdAt, dueDate, lastPaymentDate, mainStockSale, discount_percentage, discount_amount, final_total) 
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
-      db.run(sql, [total, discount, paymentMethod, paid, rem, employeeId, employeeName, customerId, customerName, createdTs, dueDate || null, initLastPay, mainFlag], function (err) {
+      db.run(sql, [total, discount, paymentMethod, paid, rem, employeeId, employeeName, customerId, customerName, createdTs, dueDate || null, initLastPay, mainFlag, pct, dbDiscountAmount, dbFinalTotal], function (err) {
         if (err) return res.status(400).json({ error: err.message });
 
         const saleId = this.lastID;
@@ -3317,6 +3330,15 @@ app.post('/damage-records', (req, res) => {
   });
 });
 
+// POST /damage-records/manual — إضافة تالف يدوي (نقطة دخول مخصصة لواجهة مستودع الإتلاف)
+app.post('/damage-records/manual', (req, res) => {
+  const { productId, quantity, reason, notes } = req.body || {};
+  damageProductFromMainStock({ productId, quantity, reason, notes }, (err, result) => {
+    if (err) return res.status(400).json({ error: err.message });
+    res.status(201).json(result);
+  });
+});
+
 app.get('/stock-movements', (req, res) => {
   const { productId, movementType, date } = req.query;
   let sql = 'SELECT * FROM stock_movements WHERE 1=1';
@@ -4327,9 +4349,9 @@ app.get('/customers', (req, res) => {
 });
 
 app.post('/customers', (req, res) => {
-  const { name, phone, email, address, notes } = req.body;
-  const sql = 'INSERT INTO customers (name, phone, email, address, notes) VALUES (?, ?, ?, ?, ?)';
-  const params = [name, phone, email, address, notes];
+  const { name, phone, email, address, notes, shopName } = req.body;
+  const sql = 'INSERT INTO customers (name, phone, email, address, notes, shopName) VALUES (?, ?, ?, ?, ?, ?)';
+  const params = [name, phone, email, address, notes, shopName || null];
   db.run(sql, params, function(err) {
     if (err) return res.status(400).json({ error: err.message });
     res.json({
@@ -4339,6 +4361,7 @@ app.post('/customers', (req, res) => {
       email,
       address,
       notes,
+      shopName: shopName || null,
       totalPurchases: 0,
       lastPurchaseDate: null
     });
@@ -4346,12 +4369,12 @@ app.post('/customers', (req, res) => {
 });
 
 app.put('/customers/:id', (req, res) => {
-  const { name, phone, email, address, notes } = req.body;
-  const sql = 'UPDATE customers SET name = ?, phone = ?, email = ?, address = ?, notes = ? WHERE id = ?';
-  const params = [name, phone, email, address, notes, req.params.id];
+  const { name, phone, email, address, notes, shopName } = req.body;
+  const sql = 'UPDATE customers SET name = ?, phone = ?, email = ?, address = ?, notes = ?, shopName = ? WHERE id = ?';
+  const params = [name, phone, email, address, notes, shopName || null, req.params.id];
   db.run(sql, params, function(err) {
     if (err) return res.status(400).json({ error: err.message });
-    res.json({ id: req.params.id, name, phone, email, address, notes });
+    res.json({ id: req.params.id, name, phone, email, address, notes, shopName: shopName || null });
   });
 });
 
@@ -5247,12 +5270,128 @@ app.post('/lost-items', (req, res) => {
 
 app.put('/lost-items/:id', (req, res) => {
   const { id } = req.params;
-  const { productId, productName, quantity, dateLost, notes } = req.body;
-  const sql = `UPDATE lost_items SET productId = ?, productName = ?, quantity = ?, dateLost = ?, notes = ? WHERE id = ?`;
-  db.run(sql, [productId, productName, quantity, dateLost, notes, id], function(err) {
-    if (err) return res.status(400).json({ error: err.message });
-    if (!this.changes) return res.status(404).json({ error: 'Lost item not found' });
-    res.json({ id, productId, productName, quantity, dateLost, notes });
+  const { productId, productName, quantity, dateLost, notes, status, action } = req.body;
+
+  console.log('[lost-items PUT] id=%s body=%j', id, req.body);
+
+  // If no status field → legacy field update (edit dialog)
+  if (status === undefined) {
+    if (!productId) {
+      return res.status(400).json({ error: 'productId is required for update' });
+    }
+    const sql = `UPDATE lost_items SET productId = ?, productName = ?, quantity = ?, dateLost = ?, notes = ? WHERE id = ?`;
+    db.run(sql, [productId, productName, quantity, dateLost, notes, id], function(err) {
+      if (err) return res.status(400).json({ error: err.message });
+      if (!this.changes) return res.status(404).json({ error: 'Lost item not found' });
+      res.json({ id, productId, productName, quantity, dateLost, notes });
+    });
+    return;
+  }
+
+  // --- Status change with potential stock adjustment ---
+  db.get('SELECT * FROM lost_items WHERE id = ?', [id], (getErr, item) => {
+    if (getErr) return res.status(400).json({ error: getErr.message });
+    if (!item) return res.status(404).json({ error: 'Lost item not found' });
+
+    const currentStatus = item.status || 'missing';
+    if (status === currentStatus && !action) {
+      return res.json({ ...item, status: currentStatus });
+    }
+
+    const respondError = (err) => {
+      const msg = err && err.message ? err.message : String(err);
+      console.error('[lost-items PUT] rolling back transaction:', msg);
+      db.run('ROLLBACK', [], () => res.status(400).json({ error: msg }));
+    };
+
+    // --- Action: delete (found + hard delete) ---
+    if (action === 'delete') {
+      db.run('BEGIN TRANSACTION', [], (beginErr) => {
+        if (beginErr) return res.status(400).json({ error: beginErr.message });
+        db.run('DELETE FROM lost_items WHERE id = ?', [id], function(delErr) {
+          if (delErr) return respondError(delErr);
+          const deleted = this.changes;
+          db.run('COMMIT', [], (commitErr) => {
+            if (commitErr) return res.status(400).json({ error: commitErr.message });
+            res.json({ message: 'تم حذف العنصر من قائمة المفقودات', changes: deleted });
+          });
+        });
+      });
+      return;
+    }
+
+    // --- Action: restock → increment stock + delete record ---
+    if (action === 'restock') {
+      db.run('BEGIN TRANSACTION', [], (beginErr) => {
+        if (beginErr) return res.status(400).json({ error: beginErr.message });
+
+        db.run(
+          'UPDATE products SET stock = stock + ? WHERE id = ?',
+          [item.quantity, item.productId],
+          function(stockErr) {
+            if (stockErr) return respondError(stockErr);
+
+            db.run('DELETE FROM lost_items WHERE id = ?', [id], function(delErr) {
+              if (delErr) return respondError(delErr);
+
+              db.run('COMMIT', [], (commitErr) => {
+                if (commitErr) return res.status(400).json({ error: commitErr.message });
+                res.json({
+                  message: 'تم نقل العنصر إلى المستودع الرئيسي وحذفه من قائمة المفقودات',
+                  stockAdjusted: true,
+                  stockDelta: item.quantity,
+                });
+              });
+            });
+          }
+        );
+      });
+      return;
+    }
+
+    // --- Reversal: changing from 'found' back to 'missing' → decrement stock ---
+    if (currentStatus === 'found' && status !== 'found') {
+      db.run('BEGIN TRANSACTION', [], (beginErr) => {
+        if (beginErr) return res.status(400).json({ error: beginErr.message });
+
+        db.run(
+          'UPDATE products SET stock = stock - ? WHERE id = ?',
+          [item.quantity, item.productId],
+          function(stockErr) {
+            if (stockErr) return respondError(stockErr);
+
+            db.run(
+              'UPDATE lost_items SET status = ? WHERE id = ?',
+              [status, id],
+              function(statusErr) {
+                if (statusErr) return respondError(statusErr);
+
+                db.run('COMMIT', [], (commitErr) => {
+                  if (commitErr) return res.status(400).json({ error: commitErr.message });
+                  res.json({
+                    id,
+                    productId: item.productId,
+                    productName: item.productName,
+                    quantity: item.quantity,
+                    status,
+                    stockAdjusted: true,
+                    stockDelta: -item.quantity,
+                  });
+                });
+              }
+            );
+          }
+        );
+      });
+      return;
+    }
+
+    // Simple status update (no stock change)
+    db.run('UPDATE lost_items SET status = ? WHERE id = ?', [status, id], function(statusErr) {
+      if (statusErr) return res.status(400).json({ error: statusErr.message });
+      if (!this.changes) return res.status(404).json({ error: 'Lost item not found' });
+      res.json({ id, ...item, status });
+    });
   });
 });
 

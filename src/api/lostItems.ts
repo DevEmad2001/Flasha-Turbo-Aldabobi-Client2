@@ -7,6 +7,7 @@ export interface LostItem {
   notes: string;
   createdBy: string;
   createdAt: string;
+  status?: string;
 }
 
 import { API_BASE_URL } from './config';
@@ -27,13 +28,18 @@ export const createLostItem = async (item: Omit<LostItem, 'id' | 'createdAt'>): 
   return response.json();
 };
 
-export const updateLostItem = async (id: string, item: Partial<LostItem>): Promise<LostItem> => {
+export type StatusUpdatePayload = Partial<LostItem> & { action?: 'restock' | 'delete' };
+
+export const updateLostItem = async (id: string, payload: StatusUpdatePayload): Promise<LostItem> => {
   const response = await fetch(`${API_BASE_URL}/lost-items/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(item),
+    body: JSON.stringify(payload),
   });
-  if (!response.ok) throw new Error('Failed to update lost item');
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body?.error || 'Failed to update lost item');
+  }
   return response.json();
 };
 

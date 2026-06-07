@@ -53,3 +53,5 @@ export const createDamageFromProduct = async (payload: {
   }
   return response.json();
 };
+
+

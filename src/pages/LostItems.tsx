@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Pencil, Trash2, Search, SearchX, FileDown } from "lucide-react";
 import * as XLSX from "xlsx";
@@ -37,6 +37,7 @@ import {
   updateLostItem,
   deleteLostItem,
   LostItem,
+  StatusUpdatePayload,
 } from "@/api/lostItems";
 import { getProducts } from "@/api/products";
 import { useAuth } from "@/contexts/AuthContext";
@@ -61,6 +62,8 @@ const LostItemsPage = () => {
   const [formQuantity, setFormQuantity] = useState(1);
   const [formDateLost, setFormDateLost] = useState("");
   const [formNotes, setFormNotes] = useState("");
+  const [statusConfirmOpen, setStatusConfirmOpen] = useState(false);
+  const [statusConfirmItem, setStatusConfirmItem] = useState<LostItem | null>(null);
 
   const { data: items = [], isLoading } = useQuery({
     queryKey: ["lost-items"],
@@ -113,6 +116,38 @@ const LostItemsPage = () => {
       setIsEditOpen(false);
       setSelectedItem(null);
       resetForm();
+    },
+    onError: (error: Error) => {
+      toast({
+        variant: "destructive",
+        title: t("خطأ", "Error"),
+        description: error.message,
+      });
+    },
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: (data: StatusUpdatePayload & { id: string }) => {
+      const { id, ...payload } = data;
+      return updateLostItem(id, payload);
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["lost-items"] });
+      const sb = data as Record<string, unknown>;
+      if (sb.stockAdjusted) {
+        toast({
+          title: t("تمت إعادة المنتج", "Item Restocked"),
+          description: t(
+            "تمت إعادة المنتج إلى المستودع الرئيسي وتحديث الكمية بنجاح",
+            "Item transferred to main warehouse and stock updated successfully"
+          ),
+        });
+      } else {
+        toast({
+          title: t("تم", "Success"),
+          description: t("تم تحديث حالة العنصر بنجاح", "Item status updated successfully"),
+        });
+      }
     },
     onError: (error: Error) => {
       toast({
@@ -203,6 +238,49 @@ const LostItemsPage = () => {
     if (ok) deleteMutation.mutate(item.id);
   };
 
+  const handleStatusChange = (item: LostItem, newStatus: string) => {
+    const currentStatus = item.status || "missing";
+    if (newStatus === currentStatus) return;
+
+    // Opening the confirmation modal for "Found"
+    if (newStatus === "found") {
+      setStatusConfirmItem(item);
+      setStatusConfirmOpen(true);
+      return;
+    }
+
+    // Reversal: changing from 'found' back to 'missing' → decrements stock
+    if (currentStatus === "found") {
+      const ok = window.confirm(
+        t(
+          `سيتم خصم الكمية (${item.quantity}) من المخزون. هل أنت متأكد؟`,
+          `Quantity (${item.quantity}) will be deducted from stock. Are you sure?`
+        )
+      );
+      if (!ok) return;
+    }
+
+    statusMutation.mutate({ id: item.id, status: newStatus });
+  };
+
+  const handleRestockFromModal = () => {
+    if (!statusConfirmItem) return;
+    statusMutation.mutate({
+      id: statusConfirmItem.id,
+      status: "found",
+      action: "restock",
+    });
+    setStatusConfirmOpen(false);
+    setStatusConfirmItem(null);
+  };
+
+  const handleDeleteFromModal = () => {
+    if (!statusConfirmItem) return;
+    deleteMutation.mutate(statusConfirmItem.id);
+    setStatusConfirmOpen(false);
+    setStatusConfirmItem(null);
+  };
+
   const filteredItems = items.filter((i) => {
     const matchSearch =
       !searchTerm ||
@@ -224,10 +302,15 @@ const LostItemsPage = () => {
       });
       return;
     }
+    const statusLabel = (s: string | undefined) => {
+      return s === "found" ? t("وجدته", "Found") : t("مفقود", "Missing");
+    };
+
     const exportData = filteredItems.map((item) => ({
       [t("اسم المنتج", "Product Name")]: item.productName,
       [t("كود المنتج", "Product ID")]: item.productId,
       [t("الكمية", "Quantity")]: item.quantity,
+      [t("الحالة", "Status")]: statusLabel(item.status),
       [t("تاريخ الفقدان", "Date Lost")]: item.dateLost
         ? new Date(item.dateLost).toLocaleDateString()
         : "-",
@@ -249,8 +332,6 @@ const LostItemsPage = () => {
       description: t("تم تصدير الملف بنجاح", "File exported successfully"),
     });
   };
-
-  const totalLost = items.reduce((sum, i) => sum + i.quantity, 0);
 
   if (!isAdmin) {
     return (
@@ -280,18 +361,18 @@ const LostItemsPage = () => {
         </div>
         <div className="stat-card-modern">
           <p className="text-sm text-muted-foreground">
-            {t("إجمالي الكميات المفقودة", "Total Lost Quantity")}
+            {t("مفقود", "Missing")}
           </p>
-          <p className="text-2xl font-bold mt-1">{totalLost}</p>
+          <p className="text-2xl font-bold mt-1 text-amber-500">
+            {items.filter((i) => (i.status || "missing") === "missing").length}
+          </p>
         </div>
-        <div className="stat-card-modern stat-card-modern--primary">
+        <div className="stat-card-modern">
           <p className="text-sm text-muted-foreground">
-            {t("آخر تسجيل", "Last Recorded")}
+            {t("تم العثور", "Found")}
           </p>
-          <p className="text-2xl font-bold mt-1">
-            {items.length > 0
-              ? new Date(items[0].createdAt || "").toLocaleDateString()
-              : "-"}
+          <p className="text-2xl font-bold mt-1 text-green-600">
+            {items.filter((i) => i.status === "found").length}
           </p>
         </div>
       </div>
@@ -449,6 +530,9 @@ const LostItemsPage = () => {
               <TableHead className={isRTL ? "text-right" : "text-left"}>
                 {t("ملاحظات", "Notes")}
               </TableHead>
+              <TableHead className={cn("w-[130px]", isRTL ? "text-right" : "text-left")}>
+                {t("الحالة", "Status")}
+              </TableHead>
               <TableHead className={cn("w-[100px]", isRTL ? "text-right" : "text-left")}>
                 {t("إجراءات", "Actions")}
               </TableHead>
@@ -457,13 +541,13 @@ const LostItemsPage = () => {
           <TableBody>
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
                   {t("جاري التحميل...", "Loading...")}
                 </TableCell>
               </TableRow>
             ) : filteredItems.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
                   {searchTerm
                     ? t("لا توجد نتائج للبحث", "No search results")
                     : t("لا توجد عناصر مفقودة", "No lost items found")}
@@ -482,6 +566,21 @@ const LostItemsPage = () => {
                   </TableCell>
                   <TableCell className="max-w-[200px] truncate">
                     {item.notes || "-"}
+                  </TableCell>
+                  <TableCell>
+                    <Select
+                      value={item.status || "missing"}
+                      onValueChange={(v) => handleStatusChange(item, v)}
+                      disabled={statusMutation.isPending}
+                    >
+                      <SelectTrigger className="w-[130px] h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="missing">{t("مفقود", "Missing")}</SelectItem>
+                        <SelectItem value="found">{t("وجدته", "Found")}</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
@@ -510,6 +609,43 @@ const LostItemsPage = () => {
           </TableBody>
         </Table>
       </div>
+
+      <Dialog open={statusConfirmOpen} onOpenChange={setStatusConfirmOpen}>
+        <DialogContent dir={isRTL ? "rtl" : "ltr"} className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("تأكيد العثور على العنصر", "Confirm Item Found")}</DialogTitle>
+          </DialogHeader>
+          <div className="py-4 text-center space-y-2">
+            <p className="text-muted-foreground">
+              {t("تم العثور على هذا العنصر. اختر الإجراء المناسب:", "Item found. Choose the appropriate action:")}
+            </p>
+            <p className="font-semibold text-lg">{statusConfirmItem?.productName}</p>
+          </div>
+          <div className="flex flex-col gap-3 pb-2">
+            <Button
+              onClick={handleRestockFromModal}
+              className="h-12 text-base gap-2"
+              disabled={statusMutation.isPending}
+            >
+              <span>{t("نقل إلى المستودع الرئيسي", "Transfer to Main Warehouse")}</span>
+              <span className="text-xs opacity-70">
+                ({t("ستتم إضافة الكمية للمخزون", "quantity will be added to stock")})
+              </span>
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={handleDeleteFromModal}
+              className="h-12 text-base gap-2"
+              disabled={deleteMutation.isPending}
+            >
+              <span>{t("حذف من قائمة المفقودات", "Delete from Lost Items List")}</span>
+              <span className="text-xs opacity-70">
+                ({t("لن تتأثر كمية المخزون", "stock will not be affected")})
+              </span>
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
         <DialogContent dir={isRTL ? "rtl" : "ltr"} className="sm:max-w-md">

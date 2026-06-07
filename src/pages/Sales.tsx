@@ -1,5 +1,6 @@
-import { useState, useRef, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useRef, useMemo, useEffect, useCallback } from "react";
 import { ProductVersionsPopover, ColoredVersionsList } from "@/components/ProductVersionsPopover";
+import ErrorBoundary from "@/components/ErrorBoundary";
 import { Plus, Search, User, ShoppingCart, CreditCard, Banknote, Receipt, Wallet, Crown, Minus, Printer, Eye, Filter, AlertCircle, Check, X, Tag, Trash2, Edit, Users, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,8 +30,9 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getProducts, Product as ApiProduct } from "@/api/products";
 import { getEmployees, Employee } from "@/api/employees";
 import { useAuth } from "@/contexts/AuthContext";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { getSales, getSale, createSale, updateSale, deleteSale, Sale as ApiSale } from "@/api/sales";
-import { getCustomers, createCustomer, updateCustomer, deleteCustomer, Customer as ApiCustomer } from "@/api/customers";
+import { getCustomers } from "@/api/customers";
 import { getEmployeeExternalInventory, ExternalInventoryItem } from "@/api/externalInventory";
 import { getEmployeeWarehouses } from "@/api/employeeWarehouses";
 import { getReturns } from "@/api/returns";
@@ -91,6 +93,7 @@ interface Sale {
   dueDate?: string | null;
   lastPaymentDate?: string | null;
   payments?: { id: string; amount: number; date: string; dueAfterPayment?: string | null; payMethod?: string | null }[];
+  discount_percentage?: number;
   /** فاتورة قديمة أُلغيت بعد مرتجع جزئي */
   reissuedFromInvoiceId?: string | null;
   /** المرتجع الذي أدى لإنشاء هذه الفاتورة */
@@ -99,6 +102,7 @@ interface Sale {
 
 export default function Sales() {
   const { user, hasPermission } = useAuth();
+  const { t } = useLanguage();
   const queryClient = useQueryClient();
   const isAdmin = user?.role === 'admin' || user?.role === 'مدير النظام';
   const canCreateSales = isAdmin || hasPermission('manage_sales') || hasPermission('create_sales');
@@ -129,45 +133,6 @@ export default function Sales() {
   const { data: apiCustomers = [] } = useQuery({
     queryKey: ['customers'],
     queryFn: getCustomers
-  });
-
-  const createCustomerMutation = useMutation({
-    mutationFn: createCustomer,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      toast({ title: "تمت العملية", description: "تم إضافة العميل بنجاح" });
-      setNewCustomerForm({ name: "", phone: "", email: "", address: "", notes: "" });
-      setIsAddCustomerOpen(false);
-    },
-    onError: (error) => {
-      console.error(error);
-      toast({ title: "خطأ", description: error instanceof Error ? error.message : "فشل إضافة العميل", variant: "destructive" });
-    }
-  });
-
-  const updateCustomerMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string, data: Partial<ApiCustomer> }) => updateCustomer(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      toast({ title: "تم التحديث", description: "تم تحديث بيانات العميل بنجاح" });
-      setEditingCustomer(null);
-    },
-    onError: (error) => {
-      console.error(error);
-      toast({ title: "خطأ", description: error instanceof Error ? error.message : "فشل تحديث بيانات العميل", variant: "destructive" });
-    }
-  });
-
-  const deleteCustomerMutation = useMutation({
-    mutationFn: deleteCustomer,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      toast({ title: "تم الحذف", description: "تم حذف العميل بنجاح" });
-    },
-    onError: (error) => {
-      console.error(error);
-      toast({ title: "خطأ", description: error instanceof Error ? error.message : "فشل حذف العميل", variant: "destructive" });
-    }
   });
 
   const createSaleMutation = useMutation({
@@ -348,6 +313,7 @@ export default function Sales() {
       date: sale.createdAt.replace('T', ' ').slice(0, 16),
       dueDate: sale.dueDate || null,
       lastPaymentDate: sale.lastPaymentDate || null,
+      discount_percentage: Number((sale as any).discount_percentage) || 0,
       payments: Array.isArray((sale as any).payments) ? (sale as any).payments : []
     };
   }), [apiSales, products]);
@@ -406,50 +372,14 @@ export default function Sales() {
   const [nextDueDate, setNextDueDate] = useState("");
   const printRef = useRef<HTMLDivElement>(null);
   
-  const [customerType, setCustomerType] = useState<"existing" | "new">("existing");
+  const [discountPercentage, setDiscountPercentage] = useState(0);
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
-  const [newCustomer, setNewCustomer] = useState({ name: "", phone: "" });
   // Admin: choose seller employee
   const [selectedSellerId, setSelectedSellerId] = useState<string>(user?.id || "");
   /** المدير وهو البائع: بيع من المخزون العام (products.stock) دون اشتراط سحب */
   const adminSellingFromMainStock =
     isAdmin && String(selectedSellerId || "") === String(user?.id || "");
 
-  // Customer Management State
-  const [isCustomersDialogOpen, setIsCustomersDialogOpen] = useState(false);
-  const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
-  const [editingCustomer, setEditingCustomer] = useState<ApiCustomer | null>(null);
-  const [newCustomerForm, setNewCustomerForm] = useState({
-    name: "",
-    phone: "",
-    email: "",
-    address: "",
-    notes: ""
-  });
-
-  const handleAddCustomer = () => {
-    createCustomerMutation.mutate({
-      name: newCustomerForm.name,
-      phone: newCustomerForm.phone,
-      email: newCustomerForm.email,
-      address: newCustomerForm.address,
-      notes: newCustomerForm.notes
-    });
-  };
-
-  const handleUpdateCustomer = () => {
-    if (!editingCustomer) return;
-    updateCustomerMutation.mutate({
-      id: editingCustomer.id,
-      data: {
-        name: editingCustomer.name,
-        phone: editingCustomer.phone,
-        email: editingCustomer.email,
-        address: editingCustomer.address,
-        notes: editingCustomer.notes
-      }
-    });
-  };
   const [selectedItems, setSelectedItems] = useState<SaleItem[]>([]);
   const [paymentType, setPaymentType] = useState<Sale["paymentType"]>("كاش");
   const [priceLevel, setPriceLevel] = useState<"VIP" | "متوسط" | "منخفض">("متوسط");
@@ -722,29 +652,10 @@ export default function Sales() {
     let customerId = selectedCustomerId;
     let customerName = "";
     
-    if (customerType === "existing") {
-      const customer = existingCustomers.find(c => c.id === selectedCustomerId);
-      if (!customer) return; // Should not happen if validation is correct
+    const customer = existingCustomers.find(c => c.id === selectedCustomerId);
+    if (customer) {
       customerId = customer.id;
       customerName = customer.name;
-    } else {
-      // Create new customer
-      try {
-        const newCust = await createCustomerMutation.mutateAsync({
-          name: newCustomer.name,
-          phone: newCustomer.phone,
-        });
-        customerId = newCust.id;
-        customerName = newCust.name;
-      } catch (error) {
-        toast({
-          title: "خطأ",
-          description: "فشل إنشاء العميل الجديد",
-          variant: "destructive"
-        });
-        setIsSaleSubmitting(false);
-        return;
-      }
     }
 
     let total = getEffectiveTotal();
@@ -816,6 +727,12 @@ export default function Sales() {
         }
       }
     }
+
+    // Apply discount percentage
+    const subtotal = total;
+    const discountAmount = Math.round(subtotal * (Math.min(100, Math.max(0, Number(discountPercentage))) / 100) * 100) / 100;
+    const finalTotal = Math.round((subtotal - discountAmount) * 100) / 100;
+    total = finalTotal;
 
     // Fix: Ensure paid amount is total for non-credit payment types
     const paid = (paymentType === "كاش" || paymentType === "فيزا" || paymentType === "محفظة") 
@@ -904,7 +821,10 @@ export default function Sales() {
         cost: item.costPrice
       })),
       total: total,
-      discount: 0,
+      discount: discountAmount,
+      discount_percentage: Math.min(100, Math.max(0, Number(discountPercentage))),
+      discount_amount: discountAmount,
+      final_total: total,
       paymentMethod: (paymentType === "كاش" ? 'cash' : paymentType === "فيزا" ? 'card' : paymentType === "محفظة" ? 'wallet' : 'credit') as any,
       paidAmount: paid,
       remainingAmount: remaining,
@@ -928,9 +848,8 @@ export default function Sales() {
   const resetForm = () => {
     setEditingSaleId(null);
     setEditingSaleOriginalQtyByProduct({});
-    setCustomerType("existing");
+    setDiscountPercentage(0);
     setSelectedCustomerId("");
-    setNewCustomer({ name: "", phone: "" });
     setSelectedItems([]);
     setPaymentType("كاش");
     setPriceLevel("متوسط");
@@ -956,62 +875,73 @@ export default function Sales() {
   const getAvailableForProduct = (pid: string) => availableByProductId[String(pid)] ?? 0;
 
   const addProduct = (productId: string) => {
-    const product = saleableProducts.find(p => p.id === productId) || products.find(p => p.id === productId);
-    if (!product) return;
+    try {
+      const product = (saleableProducts ?? []).find(p => p?.id === productId) || (products ?? []).find(p => p?.id === productId);
+      if (!product) return;
 
-    const available = getAvailableForProduct(productId);
-    if (available <= 0) {
-      toast({
-        title: "كمية غير متوفرة",
-        description: adminSellingFromMainStock
-          ? "لا يوجد رصيد كافٍ في المخزون العام لهذا المنتج."
-          : "لا يوجد مخزون مسحوب لهذا المنتج لديك. قم بالسحب أولاً من صفحة السحوبات.",
-        variant: "destructive"
-      });
-      return;
-    }
-
-    const price = getProductPrice(product, priceLevel);
-    const pricingModeMap = { 'VIP': 'vip', 'متوسط': 'mid', 'منخفض': 'low' } as const;
-    const existing = selectedItems.find(item => item.productId === productId);
-    
-    if (existing) {
-      if (existing.quantity >= available) {
-        toast({ title: "الحد الأقصى", description: `الكمية المتاحة لهذا المنتج: ${available}`, variant: "destructive" });
+      const available = getAvailableForProduct(productId);
+      if (available <= 0) {
+        toast({
+          title: "كمية غير متوفرة",
+          description: adminSellingFromMainStock
+            ? "لا يوجد رصيد كافٍ في المخزون العام لهذا المنتج."
+            : "لا يوجد مخزون مسحوب لهذا المنتج لديك. قم بالسحب أولاً من صفحة السحوبات.",
+          variant: "destructive"
+        });
         return;
       }
-      const newQty = Math.min(existing.quantity + 1, available);
-      setSelectedItems(selectedItems.map(item => 
-        item.productId === productId 
-          ? { ...item, quantity: newQty }
-          : item
-      ));
-    } else {
-      setSelectedItems([...selectedItems, {
-        productId: product.id,
-        productName: product.name,
-        quantity: Math.min(1, available),
-        originalPrice: Number(product.mediumPrice) || 0,
-        sellingPrice: price,
-        costPrice: product.costPrice || 0,
-        minSellPrice: product.minSellPrice || 0,
-        pricingMode: pricingModeMap[priceLevel],
-      }]);
+
+      const pricingModeMap: Record<string, 'vip' | 'mid' | 'low'> = { 'VIP': 'vip', 'متوسط': 'mid', 'منخفض': 'low' };
+      const price = getProductPrice(product, priceLevel);
+      const existing = (selectedItems ?? []).find(item => item?.productId === productId);
+
+      if (existing) {
+        if ((existing.quantity ?? 0) >= available) {
+          toast({ title: "الحد الأقصى", description: `الكمية المتاحة لهذا المنتج: ${available}`, variant: "destructive" });
+          return;
+        }
+        const newQty = Math.min((existing.quantity ?? 0) + 1, available);
+        setSelectedItems(prev => (prev ?? []).map(item =>
+          item?.productId === productId
+            ? { ...item, quantity: newQty }
+            : item
+        ));
+      } else {
+        const newItem: SaleItem = {
+          productId: product?.id ?? "",
+          productName: product?.name ?? "",
+          quantity: Math.min(1, available),
+          originalPrice: Number(product?.mediumPrice) || 0,
+          sellingPrice: price,
+          costPrice: Number(product?.costPrice) || 0,
+          minSellPrice: Number(product?.minSellPrice) || 0,
+          pricingMode: (pricingModeMap[priceLevel] ?? 'mid'),
+        };
+        setSelectedItems(prev => [...(prev ?? []), newItem]);
+      }
+    } catch (error) {
+      console.error("AddProduct crashed:", error);
+      toast({
+        title: "خطأ في إضافة المنتج",
+        description: "حدث خطأ غير متوقع. يرجى المحاولة مرة أخرى.",
+        variant: "destructive",
+      });
     }
   };
 
   const addExternalProduct = () => {
-    if (!selectedExternal) return;
-    const qty = parseInt(externalQuantity || "1");
-    if (!qty || qty < 1 || qty > selectedExternal.remaining) return;
-    const priceMap = {
-      "VIP": selectedExternal.priceVip ?? selectedExternal.priceMid ?? selectedExternal.priceLow ?? selectedExternal.priceMin ?? 0,
-      "متوسط": selectedExternal.priceMid ?? selectedExternal.priceLow ?? selectedExternal.priceMin ?? 0,
-      "منخفض": selectedExternal.priceLow ?? selectedExternal.priceMid ?? 0,
-      "الحد الأدنى": selectedExternal.priceMin ?? 0
-    } as const;
-    const sellPrice = priceMap[externalPriceLevel] || 0;
-    const minSell = selectedExternal.priceMin ?? 0;
+    try {
+      if (!selectedExternal) return;
+      const qty = parseInt(externalQuantity || "1");
+      if (!qty || qty < 1 || qty > (selectedExternal?.remaining ?? 0)) return;
+      const priceMap: Record<string, number> = {
+        "VIP": selectedExternal?.priceVip ?? selectedExternal?.priceMid ?? selectedExternal?.priceLow ?? selectedExternal?.priceMin ?? 0,
+        "متوسط": selectedExternal?.priceMid ?? selectedExternal?.priceLow ?? selectedExternal?.priceMin ?? 0,
+        "منخفض": selectedExternal?.priceLow ?? selectedExternal?.priceMid ?? 0,
+        "الحد الأدنى": selectedExternal?.priceMin ?? 0
+      };
+      const sellPrice = priceMap[externalPriceLevel] || 0;
+      const minSell = selectedExternal?.priceMin ?? 0;
     if (sellPrice < minSell) {
       toast({ title: "خطأ في السعر", description: "السعر أقل من الحد الأدنى", variant: "destructive" });
       return;
@@ -1026,10 +956,18 @@ export default function Sales() {
       minSellPrice: minSell,
       pricingMode: 'custom',
     };
-    setSelectedItems([...selectedItems, newItem]);
+    setSelectedItems(prev => [...(prev ?? []), newItem]);
     setSelectedExternal(null);
     setExternalQuantity("");
     setExternalPriceLevel("متوسط");
+    } catch (error) {
+      console.error("addExternalProduct crashed:", error);
+      toast({
+        title: "خطأ في إضافة المنتج الخارجي",
+        description: "حدث خطأ غير متوقع.",
+        variant: "destructive",
+      });
+    }
   };
 
   const getExternalRemaining = (productId: string) => {
@@ -1038,123 +976,155 @@ export default function Sales() {
   };
 
   const updateQuantity = (productId: string, quantity: number) => {
-    const pid = String(productId);
-    const editFloor =
-      editingSaleId ? Number(editingSaleOriginalQtyByProduct[pid]) || 0 : 0;
+    try {
+      const pid = String(productId ?? "");
+      const editFloor =
+        editingSaleId ? Number(editingSaleOriginalQtyByProduct?.[pid]) || 0 : 0;
 
-    if (quantity <= 0) {
-      if (editFloor > 0) {
-        toast({
-          title: "لا يمكن الحذف أو التنقيص",
-          description:
-            "لا يمكن إزالة منتج كان في الفاتورة أو تقليل كميته عن الأصل. استخدم المرتجع لتنقيص الكمية.",
-          variant: "destructive",
+      if (quantity <= 0) {
+        if (editFloor > 0) {
+          toast({
+            title: "لا يمكن الحذف أو التنقيص",
+            description:
+              "لا يمكن إزالة منتج كان في الفاتورة أو تقليل كميته عن الأصل. استخدم المرتجع لتنقيص الكمية.",
+            variant: "destructive",
+          });
+          setSelectedItems(prev =>
+            (prev ?? []).map((item) =>
+              item?.productId === productId ? { ...item, quantity: editFloor } : item
+            )
+          );
+          return;
+        }
+        setSelectedItems(prev => (prev ?? []).filter((item) => item?.productId !== productId));
+        setPriceErrors(prev => {
+          const next = { ...(prev ?? {}) };
+          delete next[productId];
+          return next;
         });
-        setSelectedItems(
-          selectedItems.map((item) =>
-            item.productId === productId ? { ...item, quantity: editFloor } : item
-          )
-        );
         return;
       }
-      setSelectedItems(selectedItems.filter((item) => item.productId !== productId));
-      const newErrors = { ...priceErrors };
-      delete newErrors[productId];
-      setPriceErrors(newErrors);
-      return;
-    }
 
-    const isExternal = pid.startsWith("ext:");
-    const maxQty = isExternal ? getExternalRemaining(productId) : getAvailableForProduct(productId);
+      const isExternal = String(productId ?? "").startsWith("ext:");
+      const maxQty = isExternal ? getExternalRemaining(productId) : getAvailableForProduct(productId);
 
-    if (editFloor > 0 && editFloor > maxQty) {
+      if (editFloor > 0 && editFloor > maxQty) {
+        toast({
+          title: "تنبيه مخزون",
+          description: `الرصيد المتاح (${maxQty}) أقل من كمية الفاتورة المحفوظة (${editFloor}) لهذا المنتج. راجع المخزون قبل الحفظ.`,
+          variant: "destructive",
+        });
+      }
+
+      let cappedQty: number;
+      if (editFloor > 0) {
+        if (quantity < editFloor) {
+          toast({
+            title: "لا يمكن تنقيص الكمية",
+            description:
+              "استخدم المرتجع إذا أردت تقليل عدد القطع المباعة في هذه الفاتورة.",
+            variant: "destructive",
+          });
+        }
+        cappedQty = Math.min(Math.max(quantity, editFloor), maxQty);
+      } else {
+        cappedQty = Math.min(quantity, maxQty);
+        if (quantity > maxQty) {
+          toast({ title: "الحد الأقصى", description: `الكمية المتاحة: ${maxQty}`, variant: "destructive" });
+        }
+      }
+
+      setSelectedItems(prev =>
+        (prev ?? []).map((item) =>
+          item?.productId === productId ? { ...item, quantity: cappedQty } : item
+        )
+      );
+    } catch (error) {
+      console.error("updateQuantity crashed:", error);
       toast({
-        title: "تنبيه مخزون",
-        description: `الرصيد المتاح (${maxQty}) أقل من كمية الفاتورة المحفوظة (${editFloor}) لهذا المنتج. راجع المخزون قبل الحفظ.`,
+        title: "خطأ في تحديث الكمية",
+        description: "حدث خطأ غير متوقع. يرجى المحاولة مرة أخرى.",
         variant: "destructive",
       });
     }
-
-    let cappedQty: number;
-    if (editFloor > 0) {
-      if (quantity < editFloor) {
-        toast({
-          title: "لا يمكن تنقيص الكمية",
-          description:
-            "استخدم المرتجع إذا أردت تقليل عدد القطع المباعة في هذه الفاتورة.",
-          variant: "destructive",
-        });
-      }
-      cappedQty = Math.min(Math.max(quantity, editFloor), maxQty);
-    } else {
-      cappedQty = Math.min(quantity, maxQty);
-      if (quantity > maxQty) {
-        toast({ title: "الحد الأقصى", description: `الكمية المتاحة: ${maxQty}`, variant: "destructive" });
-      }
-    }
-
-    setSelectedItems(
-      selectedItems.map((item) =>
-        item.productId === productId ? { ...item, quantity: cappedQty } : item
-      )
-    );
   };
 
   const updateSellingPrice = (productId: string, newPrice: number) => {
-    const item = selectedItems.find(i => i.productId === productId);
-    if (!item) return;
-    newPrice = Math.max(0, newPrice);
+    try {
+      const item = (selectedItems ?? []).find(i => i?.productId === productId);
+      if (!item) return;
+      newPrice = Math.max(0, newPrice ?? 0);
 
-    // Validate against minSellPrice instead of costPrice
-    if (newPrice < (Number(item.minSellPrice) || 0)) {
-      setPriceErrors(prev => ({
-        ...prev,
-        [productId]: `السعر أقل من الحد المسموح`
-      }));
-    } else {
-      setPriceErrors(prev => {
-        const newErrors = { ...prev };
-        delete newErrors[productId];
-        return newErrors;
+      if (newPrice < (Number(item?.minSellPrice) || 0)) {
+        setPriceErrors(prev => ({
+          ...(prev ?? {}),
+          [productId]: `السعر أقل من الحد المسموح`
+        }));
+      } else {
+        setPriceErrors(prev => {
+          const newErrors = { ...(prev ?? {}) };
+          delete newErrors[productId];
+          return newErrors;
+        });
+      }
+
+      setSelectedItems(prev =>
+        (prev ?? []).map(item =>
+          item?.productId === productId ? { ...item, sellingPrice: newPrice, pricingMode: 'custom' } : item
+        )
+      );
+    } catch (error) {
+      console.error("updateSellingPrice crashed:", error);
+      toast({
+        title: "خطأ في تحديث السعر",
+        description: "حدث خطأ غير متوقع.",
+        variant: "destructive",
       });
     }
-
-    setSelectedItems(selectedItems.map(item =>
-      item.productId === productId ? { ...item, sellingPrice: newPrice, pricingMode: 'custom' } : item
-    ));
   };
 
   // Update item pricing mode
   const updateItemPricingMode = (productId: string, mode: 'vip' | 'mid' | 'low' | 'custom') => {
-    const item = selectedItems.find(i => i.productId === productId);
-    if (!item) return;
+    try {
+      const item = (selectedItems ?? []).find(i => i?.productId === productId);
+      if (!item) return;
 
-    const product = saleableProducts.find(p => p.id === productId) || products.find(p => p.id === productId);
-    if (!product && mode !== 'custom') return;
+      const product = (saleableProducts ?? []).find(p => p?.id === productId) || (products ?? []).find(p => p?.id === productId);
+      if (!product && mode !== 'custom') return;
 
-    let newPrice = item.sellingPrice;
-    if (mode !== 'custom' && product) {
-      switch (mode) {
-        case 'vip': newPrice = Number(product.vipPrice) || Number(product.mediumPrice) || 0; break;
-        case 'mid': newPrice = Number(product.mediumPrice) || Number(product.vipPrice) || 0; break;
-        case 'low': newPrice = Number(product.lowPrice) || Number(product.mediumPrice) || Number(product.vipPrice) || 0; break;
+      let newPrice = item?.sellingPrice ?? 0;
+      if (mode !== 'custom' && product) {
+        switch (mode) {
+          case 'vip': newPrice = Number(product?.vipPrice) || Number(product?.mediumPrice) || 0; break;
+          case 'mid': newPrice = Number(product?.mediumPrice) || Number(product?.vipPrice) || 0; break;
+          case 'low': newPrice = Number(product?.lowPrice) || Number(product?.mediumPrice) || Number(product?.vipPrice) || 0; break;
+        }
       }
+
+      const minSell = Number(item?.minSellPrice) || 0;
+      setPriceErrors(prev => {
+        const newErrors = { ...(prev ?? {}) };
+        if ((Number(newPrice) || 0) < minSell) {
+          newErrors[productId] = "السعر أقل من الحد الأدنى للبيع";
+        } else {
+          delete newErrors[productId];
+        }
+        return newErrors;
+      });
+
+      setSelectedItems(prev =>
+        (prev ?? []).map(i =>
+          i?.productId === productId ? { ...i, sellingPrice: newPrice, pricingMode: mode } : i
+        )
+      );
+    } catch (error) {
+      console.error("updateItemPricingMode crashed:", error);
+      toast({
+        title: "خطأ في تحديث السعر",
+        description: "حدث خطأ غير متوقع.",
+        variant: "destructive",
+      });
     }
-
-    const minSell = Number(item.minSellPrice) || 0;
-    setPriceErrors(prev => {
-      const newErrors = { ...prev };
-      if ((Number(newPrice) || 0) < minSell) {
-        newErrors[productId] = "السعر أقل من الحد الأدنى للبيع";
-      } else {
-        delete newErrors[productId];
-      }
-      return newErrors;
-    });
-
-    setSelectedItems(selectedItems.map(i =>
-      i.productId === productId ? { ...i, sellingPrice: newPrice, pricingMode: mode } : i
-    ));
   };
 
   // Price level is now FUNCTIONAL - auto-updates all items
@@ -1430,12 +1400,7 @@ export default function Sales() {
               ${sale.items.map((item) => {
                 const qty = Number(item.quantity) || 0;
                 const unit = Number(item.sellingPrice) || 0;
-                const lineSub = qty * unit;
-                const lineDisc =
-                  subtotalBeforeDiscount > 0
-                    ? Math.round(invoiceDiscount * (lineSub / subtotalBeforeDiscount) * 100) / 100
-                    : 0;
-                const lineTotal = Math.round((lineSub - lineDisc) * 100) / 100;
+                const lineTotal = qty * unit;
                 return `
                 <tr>
                   <td class="iqty">${qty}</td>
@@ -1455,13 +1420,13 @@ export default function Sales() {
               <span>المجموع الفرعي</span>
               <span>${formatMoney(subtotalBeforeDiscount)}</span>
             </div>
-            ${invoiceDiscount > 0 ? `<div class="srow">
-              <span>الخصم</span>
+            ${(sale.discount_percentage ?? invoiceDiscount) > 0 ? `<div class="srow">
+              <span>الخصم${sale.discount_percentage ? ` (${Number(sale.discount_percentage)}%)` : ""}</span>
               <span>${formatMoney(invoiceDiscount)}</span>
             </div>` : ""}
             <div class="srow gtotal">
               <span>الإجمالي</span>
-              <span>${sale.total}</span>
+              <span>${sale.final_total ?? sale.total}</span>
             </div>
             ${sale.paidAmount > 0 ? `<div class="srow">
               <span>المدفوع</span>
@@ -1579,8 +1544,8 @@ export default function Sales() {
 
     setEditingSaleId(sale.id);
     setSelectedSellerId(String(sale.employeeId || user?.id || ""));
-    setCustomerType("existing");
     setSelectedCustomerId(sale.customer.id);
+    setDiscountPercentage(sale.discount_percentage ?? 0);
     setPaymentType(sale.paymentType);
     setPriceLevel(sale.priceLevel);
 
@@ -1641,6 +1606,7 @@ export default function Sales() {
   const hasValidationErrors = Object.keys(priceErrors).length > 0;
 
   return (
+    <ErrorBoundary>
     <div className="app-page-root">
       {/* Animated Background */}
       <div className="fixed inset-0 -z-10 overflow-hidden pointer-events-none">
@@ -1719,41 +1685,18 @@ export default function Sales() {
               {/* Customer Selection - Compact */}
               <div>
                 <Label className="text-sm font-semibold mb-2 block">العميل</Label>
-                <Tabs value={customerType} onValueChange={(v) => setCustomerType(v as "existing" | "new")}>
-                  <TabsList className="w-full h-9">
-                    <TabsTrigger value="existing" className="flex-1 text-xs">عميل سابق</TabsTrigger>
-                    <TabsTrigger value="new" className="flex-1 text-xs">عميل جديد</TabsTrigger>
-                  </TabsList>
-                  <TabsContent value="existing" className="mt-2">
-                    <Select value={selectedCustomerId} onValueChange={setSelectedCustomerId}>
-                      <SelectTrigger className="h-9">
-                        <SelectValue placeholder="اختر العميل" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {existingCustomers.map(c => (
-                          <SelectItem key={c.id} value={c.id}>
-                            {c.name} - {c.phone}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </TabsContent>
-                  <TabsContent value="new" className="mt-2 space-y-2">
-                    <Input 
-                      value={newCustomer.name}
-                      onChange={(e) => setNewCustomer({...newCustomer, name: e.target.value})}
-                      placeholder="اسم العميل"
-                      className="h-9"
-                    />
-                    <Input 
-                      value={newCustomer.phone}
-                      onChange={(e) => setNewCustomer({...newCustomer, phone: e.target.value})}
-                      placeholder="رقم الهاتف"
-                      dir="ltr"
-                      className="h-9"
-                    />
-                  </TabsContent>
-                </Tabs>
+                <Select value={selectedCustomerId} onValueChange={setSelectedCustomerId}>
+                  <SelectTrigger className="h-9">
+                    <SelectValue placeholder="اختر العميل" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {existingCustomers.map(c => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name} - {c.phone}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
               {/* Product Selection - Compact */}
@@ -2138,38 +2081,77 @@ export default function Sales() {
                         </div>
                       );
                     })}
-                    <div className="pt-3 mt-3 border-t border-border space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-lg">إجمالي المنتجات</span>
-                        <span className="font-bold text-xl text-primary">{formatMoney(calculateTotal())} د.أ</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Label className="text-sm">الإجمالي النهائي (يدوي):</Label>
-                        <Input
-                          type="number"
-                          min={0}
-                          value={manualTotal}
-                          onChange={(e) => setManualTotal(clampNonNegative(e.target.value))}
-                          placeholder={calculateTotal().toString()}
-                          className="w-32"
-                        />
-                        <span className="text-sm text-muted-foreground">د.أ</span>
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        الحد الأدنى المسموح للإجمالي اليدوي (مجموع الحد الأدنى للبيع × الكمية لكل صنف):{" "}
-                        <span className="font-semibold text-foreground">
-                          {formatMoney(
-                            selectedItems.reduce((acc, item) => {
-                              if (String(item.productId).startsWith("ext:")) return acc;
-                              const q = Number(item.quantity) || 0;
-                              const floor = Number(item.minSellPrice) || 0;
-                              return acc + floor * q;
-                            }, 0)
-                          )}{" "}
-                          د.أ
-                        </span>
-                      </p>
-                    </div>
+                    {(() => {
+                      try {
+                        const effTotal = (manualTotal && parseFloat(manualTotal) > 0)
+                          ? parseFloat(manualTotal)
+                          : (() => {
+                              const raw = selectedItems.reduce((acc, item) => {
+                                const itemTotal = (Number(item.sellingPrice) || 0) * (Number(item.quantity) || 0);
+                                return acc + (isNaN(itemTotal) ? 0 : itemTotal);
+                              }, 0);
+                              return Math.round(raw * 100) / 100;
+                            })();
+                        const pct = Math.min(100, Math.max(0, Number(discountPercentage)));
+                        const discAmt = Math.round(effTotal * (pct / 100) * 100) / 100;
+                        const finalT = Math.round((effTotal - discAmt) * 100) / 100;
+                        return (
+                          <div className="pt-3 mt-3 border-t border-border space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-lg">{t("الإجمالي قبل الخصم", "Subtotal")}</span>
+                              <span className="font-bold text-xl text-primary">{formatMoney(effTotal)} د.أ</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Label className="text-sm whitespace-nowrap">{t("الخصم (%)", "Discount %")}</Label>
+                              <Input
+                                type="number"
+                                min={0}
+                                max={100}
+                                value={discountPercentage}
+                                onChange={(e) => setDiscountPercentage(clampNonNegative(e.target.value, false, 0))}
+                                placeholder="0"
+                                className="w-20 text-center"
+                              />
+                              <span className="text-sm">%</span>
+                              <span className="text-sm text-muted-foreground">{t("قيمة الخصم", "Discount")}: {formatMoney(discAmt)} د.أ</span>
+                            </div>
+                            <div className="flex items-center justify-between pt-1 border-t border-dashed border-border">
+                              <span className="font-bold text-lg">{t("المجموع النهائي", "Grand Total")}</span>
+                              <span className="font-bold text-xl text-success">{formatMoney(finalT)} د.أ</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Label className="text-sm">{t("الإجمالي النهائي (يدوي)", "Manual Total")}:</Label>
+                              <Input
+                                type="number"
+                                min={0}
+                                value={manualTotal}
+                                onChange={(e) => setManualTotal(clampNonNegative(e.target.value))}
+                                placeholder={effTotal.toString()}
+                                className="w-32"
+                              />
+                              <span className="text-sm text-muted-foreground">د.أ</span>
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                              {t("الحد الأدنى المسموح للإجمالي", "Min allowed total")}:{" "}
+                              <span className="font-semibold text-foreground">
+                                {formatMoney(
+                                  selectedItems.reduce((acc, item) => {
+                                    if (String(item.productId).startsWith("ext:")) return acc;
+                                    const q = Number(item.quantity) || 0;
+                                    const floor = Number(item.minSellPrice) || 0;
+                                    return acc + floor * q;
+                                  }, 0)
+                                )}{" "}
+                                د.أ
+                              </span>
+                            </p>
+                          </div>
+                        );
+                      } catch (err) {
+                        console.error("Discount section crashed:", err);
+                        return <div className="pt-3 mt-3 border-t border-border text-destructive text-sm">{t("حدث خطأ في حساب الخصم", "Error calculating discount")}</div>;
+                      }
+                    })()}
                   </div>
                 )}
               </div>
@@ -2224,11 +2206,24 @@ export default function Sales() {
                         placeholder="المبلغ المدفوع"
                         className="h-8 text-sm"
                       />
-                      {paidAmount && (
-                        <p className="text-xs text-muted-foreground mt-1">
-                          المتبقي: <span className="font-semibold text-warning">{getEffectiveTotal() - parseFloat(paidAmount)} د.أ</span>
-                        </p>
-                      )}
+                      {paidAmount && (() => {
+                        try {
+                          const effTotal = (manualTotal && parseFloat(manualTotal) > 0)
+                            ? parseFloat(manualTotal)
+                            : calculateTotal();
+                          const pct = Math.min(100, Math.max(0, Number(discountPercentage)));
+                          const discAmt = Math.round(effTotal * (pct / 100) * 100) / 100;
+                          const finalTotalVal = Math.round((effTotal - discAmt) * 100) / 100;
+                          return (
+                            <p className="text-xs text-muted-foreground mt-1">
+                              المتبقي: <span className="font-semibold text-warning">{finalTotalVal - parseFloat(paidAmount)} د.أ</span>
+                            </p>
+                          );
+                        } catch (err) {
+                          console.error("Remaining calc crashed:", err);
+                          return null;
+                        }
+                      })()}
                     </div>
                     <div>
                       <Label className="text-xs">تاريخ الاستحقاق</Label>
@@ -2249,8 +2244,7 @@ export default function Sales() {
                 disabled={
                   selectedItems.length === 0 || 
                   hasValidationErrors ||
-                  (customerType === "existing" && !selectedCustomerId) ||
-                  (customerType === "new" && (!newCustomer.name || !newCustomer.phone)) ||
+                  !selectedCustomerId ||
                   isSaleSubmitting ||
                   createSaleMutation.isPending ||
                   updateSaleMutation.isPending
@@ -2809,5 +2803,6 @@ export default function Sales() {
         </DialogContent>
       </Dialog>
     </div>
+    </ErrorBoundary>
   );
 }

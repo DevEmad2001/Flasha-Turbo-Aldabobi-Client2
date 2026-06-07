@@ -164,6 +164,21 @@ const PERMISSION_GROUPS = [
     ],
   },
   {
+    titleKey: "customers",
+    title: "العملاء",
+    permissions: [
+      { id: "view_customers", label: "عرض العملاء" },
+      { id: "create_customers", label: "إنشاء عميل" },
+      { id: "edit_customers", label: "تعديل عميل" },
+      { id: "delete_customers", label: "حذف عميل" },
+    ],
+  },
+  {
+    titleKey: "customers_manage",
+    title: "العملاء (صلاحية شاملة)",
+    permissions: [{ id: "manage_customers", label: "إدارة كاملة - العملاء" }],
+  },
+  {
     titleKey: "others",
     title: "أخرى",
     permissions: [

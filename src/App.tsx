@@ -31,6 +31,7 @@ import DailyCash from "./pages/DailyCash";
 import Accounting from "./pages/Accounting";
 import DamageWarehouse from "./pages/DamageWarehouse";
 import LostItems from "./pages/LostItems";
+import Customers from "./pages/Customers";
 import DailySalesSummary from "./pages/DailySalesSummary";
 import AppSettings from "./pages/AppSettings";
 import NotFound from "./pages/NotFound";
@@ -81,6 +82,7 @@ const App = () => (
                             <Route path="/damage-warehouse" element={<PermissionGuard permission="view_damage_warehouse"><DamageWarehouse /></PermissionGuard>} />
                             <Route path="/lost-items" element={<PermissionGuard permission="admin"><LostItems /></PermissionGuard>} />
                             <Route path="/daily-sales-summary" element={<PermissionGuard permission="view_daily_sales_summary"><DailySalesSummary /></PermissionGuard>} />
+                            <Route path="/customers" element={<PermissionGuard permission="view_customers"><Customers /></PermissionGuard>} />
                             <Route path="/notifications" element={<PermissionGuard permission="view_notifications"><Notifications /></PermissionGuard>} />
                             <Route path="/external-purchase" element={<PermissionGuard permission="view_external_purchase" permissionOr={["view_employee_warehouses"]}><ExternalPurchase /></PermissionGuard>} />
                             <Route path="/customer-requests" element={<PermissionGuard permission="view_customer_requests"><CustomerRequests /></PermissionGuard>} />

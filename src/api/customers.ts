@@ -4,6 +4,7 @@ export interface Customer {
   id: string;
   name: string;
   phone: string;
+  shopName?: string;
   email?: string;
   address?: string;
   notes?: string;
