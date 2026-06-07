@@ -36,7 +36,7 @@ import { cn } from "@/lib/utils";
 import { useSidebarContext } from "@/contexts/SidebarContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
-import flashaLogo from "@/assets/flasha-logo.svg";
+import flashaLogo from "@/assets/flasha-icon.svg";
 
 type MenuItem = {
   titleAr: string;

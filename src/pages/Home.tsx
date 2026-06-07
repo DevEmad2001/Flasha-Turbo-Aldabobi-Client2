@@ -4,8 +4,7 @@ import { LayoutDashboard, Package, LogOut, Users, ShoppingCart, ScanLine, ArrowL
 import { Card, CardContent } from "@/components/ui/card";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
-import flashaLogo from "@/assets/flasha-logo.svg";
-import flashaIcon from "@/assets/flasha-icon.svg";
+import flashaLogo from "@/assets/flasha-icon.svg";
 
 type HomePageCard = {
   nameAr: string;

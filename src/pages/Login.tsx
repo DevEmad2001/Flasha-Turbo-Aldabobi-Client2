@@ -10,8 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { LogIn, User, Lock, Eye, EyeOff, Loader2 } from "lucide-react";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import flashaLogo from "@/assets/flasha-logo.svg";
-import flashaIcon from "@/assets/flasha-icon.svg";
+import flashaLogo from "@/assets/flasha-icon.svg";
 import { toast } from "sonner";
 
 const Login = () => {
