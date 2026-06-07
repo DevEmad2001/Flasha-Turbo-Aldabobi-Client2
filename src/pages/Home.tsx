@@ -5,6 +5,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
 import flashaLogo from "@/assets/flasha-logo.svg";
+import flashaIcon from "@/assets/flasha-icon.svg";
 
 type HomePageCard = {
   nameAr: string;
@@ -186,17 +187,27 @@ export default function Home() {
             </div>
             
             {/* Logo Container with Animation */}
-            <div className="relative inline-block group">
+            <div className="relative inline-flex flex-col items-center group">
               {/* Pulsing Ring Effect */}
               <div className="absolute -inset-2 rounded-full bg-gradient-to-r from-primary via-yellow-400 to-accent opacity-30 blur-lg animate-pulse" />
               <div className="absolute -inset-4 rounded-full bg-gradient-to-r from-primary/20 via-accent/20 to-primary/20 animate-spin-slow" />
               
               {/* Logo Image */}
               <img 
-                src={flashaLogo} 
-                alt="FLASHA Logo" 
-                className="relative z-10 h-40 w-40 object-contain drop-shadow-[0_0_30px_rgba(255,200,0,0.5)] animate-float transition-transform duration-500 hover:scale-110"
+                src={flashaIcon} 
+                alt="FLASHA" 
+                className="relative z-10 h-28 w-28 object-contain drop-shadow-[0_0_30px_rgba(33,150,243,0.5)] animate-float transition-transform duration-500 hover:scale-110"
               />
+
+              {/* FLASHA Text */}
+              <div className="relative z-10 flex flex-col items-center mt-3">
+                <span className="text-3xl font-black tracking-[8px] bg-gradient-to-b from-white via-slate-200 to-slate-400 bg-clip-text text-transparent drop-shadow-[0_2px_4px_rgba(0,0,0,0.3)]">
+                  FLASHA
+                </span>
+                <span className="text-xs font-medium text-muted-foreground tracking-[4px] uppercase mt-0.5">
+                  FOR SOFTWARE PROJECT
+                </span>
+              </div>
               
               {/* Sparkle Dots */}
               <span className="absolute -top-2 -right-4 w-3 h-3 bg-yellow-400 rounded-full animate-ping" />

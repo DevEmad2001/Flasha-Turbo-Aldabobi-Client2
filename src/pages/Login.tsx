@@ -11,6 +11,7 @@ import { LogIn, User, Lock, Eye, EyeOff, Loader2 } from "lucide-react";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import flashaLogo from "@/assets/flasha-logo.svg";
+import flashaIcon from "@/assets/flasha-icon.svg";
 import { toast } from "sonner";
 
 const Login = () => {
@@ -61,12 +62,20 @@ const Login = () => {
 
       <Card className="w-full max-w-md glass-card animate-scale-in relative z-10">
         <CardHeader className="text-center space-y-4">
-          <div className="flex justify-center">
+          <div className="flex flex-col items-center gap-2">
             <img 
-              src={flashaLogo} 
-              alt="FLASHA Logo" 
-              className="h-20 w-20 object-contain animate-bounce-soft"
+              src={flashaIcon} 
+              alt="FLASHA" 
+              className="h-16 w-16 object-contain drop-shadow-[0_4px_12px_rgba(33,150,243,0.3)]"
             />
+            <div className="flex flex-col leading-tight">
+              <span className="text-xl font-black tracking-[6px] bg-gradient-to-b from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">
+                FLASHA
+              </span>
+              <span className="text-[10px] font-medium text-muted-foreground tracking-[3px] uppercase">
+                FOR SOFTWARE PROJECT
+              </span>
+            </div>
           </div>
           <CardTitle className="text-2xl font-bold gradient-text">
             {t("تسجيل الدخول", "Login")}
