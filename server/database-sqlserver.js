@@ -734,9 +734,13 @@ const ready = (async () => {
 
   const employeeRes = await pool.request().query("SELECT TOP 1 id FROM employees WHERE username = 'admin'");
   if (employeeRes.recordset.length === 0) {
-    await pool.request().query(
-      "INSERT INTO employees (name, username, password, phone, role, salary, startDate, status) VALUES ('مدير النظام', 'admin', 'admin', '', 'admin', 0, '', 'active')"
-    );
+    const req = pool.request();
+    req.input('name', 'مدير النظام');
+    req.input('username', 'admin');
+    req.input('password', 'admin');
+    req.input('phone', '');
+    req.input('role', 'admin');
+    await req.query("INSERT INTO employees (name, username, password, phone, role, salary, startDate, status) VALUES (@name, @username, @password, @phone, @role, 0, '', 'active')");
     console.log('Admin employee seeded');
   }
 
