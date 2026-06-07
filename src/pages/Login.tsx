@@ -63,7 +63,8 @@ const Login = () => {
 
       <Card className="w-full max-w-md glass-card animate-scale-in relative z-10">
         <CardHeader className="text-center space-y-4">
-          <div className="relative inline-flex flex-col items-center group">
+          <div className="relative mb-6">
+            <div className="relative inline-flex flex-col items-center group">
             {/* Outer Glow */}
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="w-48 h-48 bg-gradient-to-r from-primary via-accent to-primary bg-[length:200%_auto] animate-gradient blur-[50px] opacity-40" />
@@ -93,6 +94,7 @@ const Login = () => {
             <span className="absolute -top-2 -right-4 w-3 h-3 bg-yellow-400 rounded-full animate-ping" />
             <span className="absolute -bottom-1 -left-3 w-2 h-2 bg-primary rounded-full animate-ping animation-delay-200" />
             <span className="absolute top-1/2 -right-6 w-2 h-2 bg-accent rounded-full animate-ping animation-delay-100" />
+          </div>
           </div>
           <CardTitle className="text-2xl font-bold gradient-text animate-fade-in-up" style={{ animationDelay: "0.1s" }}>
             {t("تسجيل الدخول", "Login")}
