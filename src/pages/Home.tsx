@@ -194,7 +194,7 @@ export default function Home() {
               
               {/* Logo Image */}
               <img 
-                src={flashaIcon} 
+                src={flashaLogo}
                 alt="FLASHA" 
                 className="relative z-10 h-28 w-28 object-contain drop-shadow-[0_0_30px_rgba(33,150,243,0.5)] animate-float transition-transform duration-500 hover:scale-110"
               />

@@ -64,16 +64,14 @@ const Login = () => {
 
       <Card className="w-full max-w-md glass-card animate-scale-in relative z-10">
         <CardHeader className="text-center space-y-4">
-          <div className="flex flex-col items-center gap-2 animate-float">
-            <div className="relative animate-glow-pulse rounded-full">
-              <img 
-                src={flashaIcon} 
-                alt="FLASHA" 
-                className="h-16 w-16 object-contain relative z-10"
-              />
-            </div>
-            <div className="flex flex-col leading-tight">
-              <span className="text-xl font-black tracking-[6px] bg-gradient-to-r from-white via-slate-200 to-slate-400 bg-clip-text text-transparent bg-[length:200%_auto] animate-shimmer">
+          <div className="flex flex-col items-center gap-3">
+            <img 
+              src={flashaLogo}
+              alt="FLASHA" 
+              className="h-16 w-16 object-contain"
+            />
+            <div className="flex flex-col items-center leading-tight">
+              <span className="text-xl font-black tracking-[6px] bg-gradient-to-b from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">
                 FLASHA
               </span>
               <span className="text-[10px] font-medium text-muted-foreground tracking-[3px] uppercase">
