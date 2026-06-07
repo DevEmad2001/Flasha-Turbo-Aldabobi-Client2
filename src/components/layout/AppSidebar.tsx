@@ -160,21 +160,38 @@ export function AppSidebar() {
         <div className="flex h-full min-h-0 flex-col">
           {/* Logo + session + customers shortcut */}
           <div className="shrink-0 border-b border-sidebar-border transition-all duration-500">
-            <div
-              className={cn(
-                "flex items-center justify-center py-3",
-                isCollapsed ? "lg:px-2 lg:pt-3 lg:pb-2" : "px-4 pt-3",
-              )}
-            >
-              <img
-                src={flashaLogo}
-                alt="FLASHA Logo"
+              <div
                 className={cn(
-                  "transition-all duration-500 object-contain",
-                  isCollapsed ? "lg:h-10 lg:w-10 h-14 w-14" : "h-14 w-14",
+                  "flex items-center gap-3 py-4",
+                  isCollapsed ? "lg:flex-col lg:gap-1 lg:py-3 lg:px-2" : "px-4",
                 )}
-              />
-            </div>
+              >
+                <div className={cn(
+                  "relative shrink-0",
+                  isCollapsed ? "lg:h-10 lg:w-10" : "h-14 w-14",
+                )}>
+                  <img
+                    src={flashaLogo}
+                    alt="FLASHA"
+                    className={cn(
+                      "w-full h-full object-contain transition-all duration-500",
+                    )}
+                  />
+                  {!isCollapsed && (
+                    <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-8 h-0.5 bg-gradient-to-r from-transparent via-sidebar-foreground/40 to-transparent rounded-full" />
+                  )}
+                </div>
+                {!isCollapsed && (
+                  <div className="flex flex-col leading-tight">
+                    <span className="text-sm font-bold bg-gradient-to-b from-white via-slate-200 to-slate-400 bg-clip-text text-transparent tracking-wider">
+                      FLASHA
+                    </span>
+                    <span className="text-[9px] font-medium text-sidebar-foreground/50 tracking-[2px] uppercase">
+                      FOR SOFTWARE PROJECT
+                    </span>
+                  </div>
+                )}
+              </div>
 
             {user && (
               <div
@@ -231,10 +248,8 @@ export function AppSidebar() {
           {/* Desktop Collapse Button */}
           <button
             onClick={() => setIsCollapsed(!isCollapsed)}
-            className={cn(
-              "hidden lg:flex absolute top-6 w-8 h-8 rounded-full bg-primary text-primary-foreground items-center justify-center shadow-lg hover:shadow-glow transition-all duration-500 hover:scale-110",
-              isRTL ? "-left-4" : "-right-4",
-            )}
+            className="hidden lg:flex absolute top-6 w-8 h-8 rounded-full bg-primary text-primary-foreground items-center justify-center shadow-lg hover:shadow-glow transition-all duration-500 hover:scale-110 -left-4"
+            style={{ marginLeft: "30px" }}
             aria-label={isCollapsed ? t("توسيع القائمة", "Expand Menu") : t("تصغير القائمة", "Collapse Menu")}
           >
             {isRTL ? (
