@@ -63,20 +63,32 @@ const Login = () => {
 
       <Card className="w-full max-w-md glass-card animate-scale-in relative z-10">
         <CardHeader className="text-center space-y-4">
-          <div className="flex flex-col items-center gap-3">
+          <div className="relative inline-flex flex-col items-center group">
+            {/* Pulsing Ring Effect */}
+            <div className="absolute -inset-2 rounded-full bg-gradient-to-r from-primary via-yellow-400 to-accent opacity-30 blur-lg animate-pulse" />
+            <div className="absolute -inset-4 rounded-full bg-gradient-to-r from-primary/20 via-accent/20 to-primary/20 animate-spin-slow" />
+            
+            {/* Logo Image */}
             <img 
               src={flashaLogo}
               alt="FLASHA" 
-              className="h-16 w-16 object-contain"
+              className="relative z-10 h-16 w-16 object-contain drop-shadow-[0_0_20px_rgba(33,150,243,0.5)] animate-float transition-transform duration-500 hover:scale-110"
             />
-            <div className="flex flex-col items-center leading-tight">
-              <span className="text-xl font-black tracking-[6px] bg-gradient-to-b from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">
+
+            {/* FLASHA Text */}
+            <div className="relative z-10 flex flex-col items-center mt-2">
+              <span className="text-xl font-black tracking-[6px] bg-gradient-to-b from-white via-slate-200 to-slate-400 bg-clip-text text-transparent drop-shadow-[0_2px_4px_rgba(0,0,0,0.3)]">
                 FLASHA
               </span>
-              <span className="text-[10px] font-medium text-muted-foreground tracking-[3px] uppercase">
+              <span className="text-[10px] font-medium text-muted-foreground tracking-[3px] uppercase mt-0.5">
                 FOR SOFTWARE PROJECT
               </span>
             </div>
+            
+            {/* Sparkle Dots */}
+            <span className="absolute -top-2 -right-4 w-2 h-2 bg-yellow-400 rounded-full animate-ping" />
+            <span className="absolute -bottom-1 -left-3 w-1.5 h-1.5 bg-primary rounded-full animate-ping animation-delay-200" />
+            <span className="absolute top-1/2 -right-6 w-1.5 h-1.5 bg-accent rounded-full animate-ping animation-delay-100" />
           </div>
           <CardTitle className="text-2xl font-bold gradient-text animate-fade-in-up" style={{ animationDelay: "0.1s" }}>
             {t("تسجيل الدخول", "Login")}
