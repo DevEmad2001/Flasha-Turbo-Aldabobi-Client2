@@ -694,6 +694,8 @@ const ready = (async () => {
   await ensureColumn('external_purchases', 'priceLow', 'priceLow FLOAT');
   await ensureColumn('external_purchases', 'invoiceImage', 'invoiceImage NVARCHAR(MAX)');
   await ensureColumn('customer_requests', 'images', 'images NVARCHAR(MAX)');
+  await ensureColumn('customer_requests', 'employeeId', 'employeeId NVARCHAR(255)');
+  await ensureColumn('customer_requests', 'employeeName', 'employeeName NVARCHAR(255)');
   await ensureColumn('withdrawals', 'createdAt', 'createdAt NVARCHAR(50)');
   await ensureColumn('cash', 'employeeId', 'employeeId NVARCHAR(255)');
   await ensureColumn('cash', 'employeeName', 'employeeName NVARCHAR(255)');

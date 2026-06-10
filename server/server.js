@@ -187,6 +187,10 @@ if (!isSqlServer && dbDialect !== 'sqlitecloud') {
   ensureColumn('sales', 'final_total REAL DEFAULT 0');
   ensureColumn('lost_items', 'status TEXT DEFAULT \'missing\'');
   ensureColumn('customers', 'shopName TEXT');
+  ensureColumn('customers', 'employeeId TEXT');
+  ensureColumn('customers', 'employeeName TEXT');
+  ensureColumn('customer_requests', 'employeeId TEXT');
+  ensureColumn('customer_requests', 'employeeName TEXT');
 }
 // SQL Server: عمود mainStockSale يُضاف داخل database-sqlserver.js بعد pool.connect() — لا تستدعِ ensureColumn هنا.
 
@@ -395,6 +399,63 @@ function setSessionIdleMinutesValue(minutes, callback) {
 function isAdminEmployeeRole(role) {
   const r = String(role || '').trim();
   return /^admin$/i.test(r) || r === 'مدير النظام';
+}
+
+function authPermissions(req) {
+  return Array.isArray(req.auth?.permissions) ? req.auth.permissions : [];
+}
+
+/** أدمن أو صلاحية manage_* أو all — يرى كل السجلات */
+function canManageScope(req, managePermission) {
+  if (isAdminEmployeeRole(req.auth?.role)) return true;
+  if (authPermissions(req).includes('all')) return true;
+  if (managePermission && authPermissions(req).includes(managePermission)) return true;
+  return false;
+}
+
+/** null = كل السجلات (مدير)، وإلا معرّف الموظف الحالي فقط */
+function resolveEmployeeListScope(req, managePermission) {
+  if (canManageScope(req, managePermission)) {
+    const q = req.query.employeeId;
+    if (q != null && String(q).trim() !== '') return String(q).trim();
+    return null;
+  }
+  return String(req.auth?.id || '').trim();
+}
+
+function sqlEmployeeMatch(columnName, scopedEmployeeId, { leading = 'WHERE' } = {}) {
+  if (!scopedEmployeeId) return { sql: '', params: [] };
+  const cmp = isSqlServer
+    ? `TRIM(CAST(${columnName} AS NVARCHAR(MAX))) = ?`
+    : `TRIM(CAST(${columnName} AS TEXT)) = ?`;
+  if (leading === 'AND') return { sql: ` AND ${cmp}`, params: [scopedEmployeeId] };
+  return { sql: ` WHERE ${cmp}`, params: [scopedEmployeeId] };
+}
+
+function enforceEmployeeOwner(req, res, rowEmployeeId, managePermission) {
+  if (canManageScope(req, managePermission)) return true;
+  const mine = String(req.auth?.id || '').trim();
+  const theirs = String(rowEmployeeId || '').trim();
+  if (!mine || mine !== theirs) {
+    res.status(403).json({ error: 'Forbidden' });
+    return false;
+  }
+  return true;
+}
+
+function actorEmployeeFields(req, managePermission) {
+  const canAll = canManageScope(req, managePermission);
+  return {
+    employeeId:
+      canAll && req.body?.employeeId != null && String(req.body.employeeId).trim() !== ''
+        ? String(req.body.employeeId).trim()
+        : String(req.auth?.id || '').trim(),
+    employeeName:
+      canAll && req.body?.employeeName
+        ? String(req.body.employeeName)
+        : String(req.auth?.name || req.auth?.username || ''),
+    canManageAll: canAll,
+  };
 }
 
 app.get('/app-settings', (req, res) => {
@@ -994,10 +1055,10 @@ app.delete('/employees/:id', (req, res) => {
 // --- Sales ---
 
 app.get('/sales', (req, res) => {
-  const canSeeAll = isAdminEmployeeRole(req.auth?.role) || req.auth?.permissions?.includes('manage_sales');
-  const employeeId = canSeeAll ? req.query.employeeId : req.auth?.id;
-  const sql = employeeId ? 'SELECT * FROM sales WHERE employeeId = ? ORDER BY createdAt DESC' : 'SELECT * FROM sales ORDER BY createdAt DESC';
-  const params = employeeId ? [employeeId] : [];
+  const scopedId = resolveEmployeeListScope(req, 'manage_sales');
+  const scope = sqlEmployeeMatch('employeeId', scopedId);
+  const sql = `SELECT * FROM sales${scope.sql} ORDER BY createdAt DESC`;
+  const params = scope.params;
   
   db.all(sql, params, (err, sales) => {
     if (err) return res.status(400).json({ error: err.message });
@@ -1011,9 +1072,10 @@ app.get('/sales', (req, res) => {
 app.get('/sales/daily', (req, res) => {
   const date = req.query.date; // YYYY-MM-DD
   if (!date) return res.status(400).json({ error: 'Date required' });
-  
-  const sql = 'SELECT * FROM sales WHERE createdAt LIKE ? ORDER BY createdAt DESC';
-  db.all(sql, [`${date}%`], (err, sales) => {
+  const scopedId = resolveEmployeeListScope(req, 'manage_sales');
+  const scope = sqlEmployeeMatch('employeeId', scopedId, { leading: 'AND' });
+  const sql = `SELECT * FROM sales WHERE createdAt LIKE ?${scope.sql} ORDER BY createdAt DESC`;
+  db.all(sql, [`${date}%`, ...scope.params], (err, sales) => {
     if (err) return res.status(400).json({ error: err.message });
     hydrateSalesRows(sales, (hydrateErr, results) => {
       if (hydrateErr) return res.status(500).json({ error: hydrateErr.message });
@@ -1030,6 +1092,9 @@ app.get('/sales/daily-summary', (req, res) => {
       : new Date().toISOString().slice(0, 10);
   const dayPrefix = `${date}%`;
   const cancelled = "status IS NULL OR (status != 'cancelled' AND status != 'ملغي')";
+  const scopedId = resolveEmployeeListScope(req, 'manage_sales');
+  const salesScope = sqlEmployeeMatch('employeeId', scopedId, { leading: 'AND' });
+  const returnsScope = sqlEmployeeMatch('r.employeeId', scopedId, { leading: 'AND' });
 
   const salesAggSql = `
     SELECT
@@ -1038,13 +1103,13 @@ app.get('/sales/daily-summary', (req, res) => {
       COALESCE(SUM(COALESCE(discount, 0)), 0) AS totalDiscounts,
       COALESCE(SUM(COALESCE(paidAmount, 0)), 0) AS totalPaid
     FROM sales
-    WHERE createdAt LIKE ? AND (${cancelled})
+    WHERE createdAt LIKE ? AND (${cancelled})${salesScope.sql}
   `;
 
   const paymentSql = `
     SELECT COALESCE(paymentMethod, 'unknown') AS method, COUNT(*) AS cnt, COALESCE(SUM(COALESCE(total, 0)), 0) AS amount
     FROM sales
-    WHERE createdAt LIKE ? AND (${cancelled})
+    WHERE createdAt LIKE ? AND (${cancelled})${salesScope.sql}
     GROUP BY COALESCE(paymentMethod, 'unknown')
   `;
 
@@ -1052,7 +1117,7 @@ app.get('/sales/daily-summary', (req, res) => {
     SELECT si.productId, si.productName, COALESCE(SUM(si.quantity), 0) AS qty, COALESCE(SUM(si.quantity * si.price), 0) AS revenue
     FROM sale_items si
     INNER JOIN sales s ON s.id = si.saleId
-    WHERE s.createdAt LIKE ? AND (${cancelled})
+    WHERE s.createdAt LIKE ? AND (${cancelled})${sqlEmployeeMatch('s.employeeId', scopedId, { leading: 'AND' }).sql}
     GROUP BY si.productId, si.productName
     ORDER BY qty DESC
   `;
@@ -1062,16 +1127,20 @@ app.get('/sales/daily-summary', (req, res) => {
     FROM returns r
     INNER JOIN return_items ri ON ri.returnId = r.id
     LEFT JOIN sale_items si ON CAST(si.saleId AS TEXT) = CAST(ri.invoiceId AS TEXT) AND CAST(si.productId AS TEXT) = CAST(ri.productId AS TEXT)
-    WHERE r.date LIKE ? AND (r.status = 'مقبول' OR r.status = 'مقبول – تم الإخراج')
+    WHERE r.date LIKE ? AND (r.status = 'مقبول' OR r.status = 'مقبول – تم الإخراج')${returnsScope.sql}
   `;
 
-  db.get(salesAggSql, [dayPrefix], (aggErr, agg) => {
+  const salesParams = [dayPrefix, ...salesScope.params];
+  const topParams = [dayPrefix, ...sqlEmployeeMatch('s.employeeId', scopedId, { leading: 'AND' }).params];
+  const returnsParams = [dayPrefix, ...returnsScope.params];
+
+  db.get(salesAggSql, salesParams, (aggErr, agg) => {
     if (aggErr) return res.status(400).json({ error: aggErr.message });
-    db.all(paymentSql, [dayPrefix], (payErr, payments) => {
+    db.all(paymentSql, salesParams, (payErr, payments) => {
       if (payErr) return res.status(400).json({ error: payErr.message });
-      db.all(topProductsSql, [dayPrefix], (topErr, topRows) => {
+      db.all(topProductsSql, topParams, (topErr, topRows) => {
         if (topErr) return res.status(400).json({ error: topErr.message });
-        db.get(returnsSql, [dayPrefix], (retErr, retRow) => {
+        db.get(returnsSql, returnsParams, (retErr, retRow) => {
           if (retErr) return res.status(400).json({ error: retErr.message });
           const grossSales = Number(agg?.grossSales) || 0;
           const totalDiscounts = Number(agg?.totalDiscounts) || 0;
@@ -1601,17 +1670,20 @@ app.delete('/sales/:id', (req, res) => {
 // --- Expenses ---
 
 app.get('/expenses', (req, res) => {
-  const sql = 'SELECT * FROM expenses ORDER BY date DESC, id DESC';
-  db.all(sql, [], (err, rows) => {
+  const scopedId = resolveEmployeeListScope(req, 'manage_expenses');
+  const scope = sqlEmployeeMatch('employeeId', scopedId);
+  const sql = `SELECT * FROM expenses${scope.sql} ORDER BY date DESC, id DESC`;
+  db.all(sql, scope.params, (err, rows) => {
     if (err) return res.status(400).json({ error: err.message });
     res.json(rows.map(row => ({ ...row, id: String(row.id) })));
   });
 });
 
 app.post('/expenses', (req, res) => {
-  const { description, amount, category, date, employeeId, employeeName, notes } = req.body;
+  const { description, amount, category, date, notes } = req.body;
+  const actor = actorEmployeeFields(req, 'manage_expenses');
   const sql = `INSERT INTO expenses (description, amount, category, date, employeeId, employeeName, notes) VALUES (?, ?, ?, ?, ?, ?, ?)`;
-  db.run(sql, [description, amount, category, date, employeeId, employeeName, notes], function(err) {
+  db.run(sql, [description, amount, category, date, actor.employeeId, actor.employeeName, notes], function(err) {
     if (err) return res.status(400).json({ error: err.message });
     res.json({ id: String(this.lastID), ...req.body });
   });
@@ -1677,8 +1749,10 @@ app.delete('/expenses/categories/:id', (req, res) => {
 // --- Cash ---
 
 app.get('/cash', (req, res) => {
-  const sql = 'SELECT * FROM cash ORDER BY date DESC, createdAt DESC, id DESC';
-  db.all(sql, [], (err, rows) => {
+  const scopedId = resolveEmployeeListScope(req, 'manage_daily_cash');
+  const scope = sqlEmployeeMatch('employeeId', scopedId);
+  const sql = `SELECT * FROM cash${scope.sql} ORDER BY date DESC, createdAt DESC, id DESC`;
+  db.all(sql, scope.params, (err, rows) => {
     if (err) return res.status(400).json({ error: err.message });
     res.json(rows.map(row => ({ ...row, id: String(row.id) })));
   });
@@ -1687,19 +1761,22 @@ app.get('/cash', (req, res) => {
 app.get('/cash/daily', (req, res) => {
   const date = req.query.date;
   if (!date) return res.status(400).json({ error: 'Date required' });
-  const sql = 'SELECT * FROM cash WHERE date = ? ORDER BY createdAt DESC, id DESC';
-  db.all(sql, [date], (err, rows) => {
+  const scopedId = resolveEmployeeListScope(req, 'manage_daily_cash');
+  const scope = sqlEmployeeMatch('employeeId', scopedId, { leading: 'AND' });
+  const sql = `SELECT * FROM cash WHERE date = ?${scope.sql} ORDER BY createdAt DESC, id DESC`;
+  db.all(sql, [date, ...scope.params], (err, rows) => {
     if (err) return res.status(400).json({ error: err.message });
     res.json(rows.map(row => ({ ...row, id: String(row.id) })));
   });
 });
 
 app.post('/cash', (req, res) => {
-  const { type, amount, description, category, date, createdAt, employeeId, employeeName } = req.body;
+  const { type, amount, description, category, date, createdAt } = req.body;
+  const actor = actorEmployeeFields(req, 'manage_daily_cash');
   const sql = `INSERT INTO cash (type, amount, description, category, date, createdAt, employeeId, employeeName) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
   db.run(
     sql,
-    [type, amount, description, category, date, createdAt || new Date().toISOString(), employeeId || null, employeeName || null],
+    [type, amount, description, category, date, createdAt || new Date().toISOString(), actor.employeeId || null, actor.employeeName || null],
     function (err) {
       if (err) return res.status(400).json({ error: err.message });
       const inserted = { id: String(this.lastID), ...req.body };
@@ -1715,8 +1792,8 @@ app.post('/cash', (req, res) => {
             amount,
             category || 'مصروفات',
             date || new Date().toISOString(),
-            employeeId || null,
-            employeeName || null,
+            actor.employeeId || null,
+            actor.employeeName || null,
             'auto:cash',
           ],
           () => {
@@ -2715,19 +2792,26 @@ app.get('/employees/:id/available-products', (req, res) => {
 });
 
 app.get('/transfers', (req, res) => {
-  const employeeId = req.query.employeeId;
-  const listAll = req.query.listAll === '1' || req.query.listAll === 'true';
+  const canAll = canManageScope(req, 'manage_transfers');
+  const listAll = canAll && (req.query.listAll === '1' || req.query.listAll === 'true');
+  let employeeId;
+  if (listAll) {
+    employeeId = null;
+  } else if (canAll && req.query.employeeId != null && String(req.query.employeeId).trim() !== '') {
+    employeeId = String(req.query.employeeId).trim();
+  } else {
+    employeeId = String(req.auth?.id || '').trim();
+  }
 
   let sql;
   let params = [];
 
   if (listAll) {
     sql = 'SELECT * FROM transfers ORDER BY date DESC, id DESC';
-  } else if (employeeId != null && String(employeeId).trim() !== '') {
+  } else if (employeeId) {
     sql = 'SELECT * FROM transfers WHERE fromEmployeeId = ? OR toEmployeeId = ? ORDER BY date DESC, id DESC';
     params = [employeeId, employeeId];
   } else {
-    // بدون employeeId ولا listAll: لا تُرجع كل التحويلات (عملاء قدامى / كاش كان يطلب GET بدون معاملات)
     return res.json([]);
   }
 
@@ -2942,9 +3026,10 @@ app.delete('/transfers/:id', (req, res) => {
 // --- Withdrawals ---
 
 app.get('/withdrawals', (req, res) => {
-  const employeeId = req.query.employeeId;
-  const sql = employeeId ? 'SELECT * FROM withdrawals WHERE employeeId = ? ORDER BY COALESCE(createdAt, date) DESC, id DESC' : 'SELECT * FROM withdrawals ORDER BY COALESCE(createdAt, date) DESC, id DESC';
-  const params = employeeId ? [employeeId] : [];
+  const scopedId = resolveEmployeeListScope(req, 'manage_withdrawals');
+  const scope = sqlEmployeeMatch('employeeId', scopedId);
+  const sql = `SELECT * FROM withdrawals${scope.sql} ORDER BY COALESCE(createdAt, date) DESC, id DESC`;
+  const params = scope.params;
   
   db.all(sql, params, (err, withdrawals) => {
     if (err) return res.status(400).json({ error: err.message });
@@ -3385,9 +3470,10 @@ app.get('/stock-movements', (req, res) => {
 // --- Returns ---
 
 app.get('/returns', (req, res) => {
-  const employeeId = req.query.employeeId;
-  const sql = employeeId ? 'SELECT * FROM returns WHERE employeeId = ? ORDER BY date DESC, id DESC' : 'SELECT * FROM returns ORDER BY date DESC, id DESC';
-  const params = employeeId ? [employeeId] : [];
+  const scopedId = resolveEmployeeListScope(req, 'manage_returns');
+  const scope = sqlEmployeeMatch('employeeId', scopedId);
+  const sql = `SELECT * FROM returns${scope.sql} ORDER BY date DESC, id DESC`;
+  const params = scope.params;
   
   db.all(sql, params, (err, returns) => {
     if (err) return res.status(400).json({ error: err.message });
@@ -3422,12 +3508,12 @@ app.get('/returns', (req, res) => {
 });
 
 app.post('/returns', (req, res) => {
-  const { returnType, reason, employeeId, employeeName, customerId, customerName, date, status, adminAction, products } = req.body;
-  
+  const { returnType, reason, customerId, customerName, date, status, adminAction, products } = req.body;
+  const actor = actorEmployeeFields(req, 'manage_returns');
   const sql = `INSERT INTO returns (returnType, reason, employeeId, employeeName, customerId, customerName, date, status, adminAction) 
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
   
-  db.run(sql, [returnType, reason, employeeId, employeeName, customerId, customerName, date || new Date().toISOString(), status || 'معلق', adminAction], function(err) {
+  db.run(sql, [returnType, reason, actor.employeeId, actor.employeeName, customerId, customerName, date || new Date().toISOString(), status || 'معلق', adminAction], function(err) {
     if (err) return res.status(400).json({ error: err.message });
     
     const returnId = this.lastID;
@@ -3442,7 +3528,7 @@ app.post('/returns', (req, res) => {
       const itemSql = `INSERT INTO return_items (returnId, productId, productName, quantity, availableStock, invoiceId, saleDate, soldQuantity) VALUES ${placeholders}`;
       db.run(itemSql, values, function(err) {
         if (err) return res.status(400).json({ error: err.message });
-        insertNotification(db, 'system', 'إرجاع جديد', 'New Return', `إرجاع #${returnId} - ${employeeName}`, `Return #${returnId} - ${employeeName}`, 'medium', String(returnId), null);
+        insertNotification(db, 'system', 'إرجاع جديد', 'New Return', `إرجاع #${returnId} - ${actor.employeeName}`, `Return #${returnId} - ${actor.employeeName}`, 'medium', String(returnId), null);
         res.json({ id: String(returnId), ...req.body });
       });
     } else {
@@ -3985,11 +4071,10 @@ app.put('/returns/:id', (req, res) => {
 // --- External Purchases ---
 
 app.get('/external-purchases', (req, res) => {
-  const { employeeId } = req.query;
-  const sql = employeeId
-    ? 'SELECT * FROM external_purchases WHERE employeeId = ? ORDER BY date DESC, id DESC'
-    : 'SELECT * FROM external_purchases ORDER BY date DESC, id DESC';
-  const params = employeeId ? [employeeId] : [];
+  const scopedId = resolveEmployeeListScope(req, 'manage_external_purchase');
+  const scope = sqlEmployeeMatch('employeeId', scopedId);
+  const sql = `SELECT * FROM external_purchases${scope.sql} ORDER BY date DESC, id DESC`;
+  const params = scope.params;
   db.all(sql, params, (err, rows) => {
     if (err) return res.status(400).json({ error: err.message });
     res.json((rows || []).map(row => {
@@ -4005,22 +4090,23 @@ app.get('/external-purchases', (req, res) => {
 app.post('/external-purchases', (req, res) => {
   const { 
     productName, quantity, totalCost, supplier, invoiceNumber, date, notes, status,
-    employeeId, employeeName, priceMin, priceVip, priceMid, priceLow, invoiceImage
+    priceMin, priceVip, priceMid, priceLow, invoiceImage
   } = req.body;
+  const actor = actorEmployeeFields(req, 'manage_external_purchase');
   const sql = `INSERT INTO external_purchases 
     (productName, quantity, totalCost, supplier, invoiceNumber, date, notes, status, employeeId, employeeName, priceMin, priceVip, priceMid, priceLow, invoiceImage) 
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
   db.run(sql, [
     productName, quantity, totalCost, supplier, invoiceNumber, date, notes, status || 'معلق',
-    employeeId || null, employeeName || null, priceMin || null, priceVip || null, priceMid || null, priceLow || null,
+    actor.employeeId || null, actor.employeeName || null, priceMin || null, priceVip || null, priceMid || null, priceLow || null,
     invoiceImage || null
   ], function(err) {
     if (err) return res.status(400).json({ error: err.message });
     const newId = this.lastID;
     const st = status || 'معلق';
-    if (st === 'مكتمل' && employeeId) {
+    if (st === 'مكتمل' && actor.employeeId) {
       const pid = `ext:${newId}`;
-      return seedExternalPurchaseToEmployeeWarehouse(String(employeeId), pid, quantity, (e) => {
+      return seedExternalPurchaseToEmployeeWarehouse(String(actor.employeeId), pid, quantity, (e) => {
         if (e) return res.status(400).json({ error: e.message });
         res.json({ id: String(newId), ...req.body });
       });
@@ -4174,8 +4260,10 @@ app.get('/employees/:id/external-inventory', (req, res) => {
 // --- Customer Requests ---
 
 app.get('/customer-requests', (req, res) => {
-  const sql = 'SELECT * FROM customer_requests ORDER BY date DESC, id DESC';
-  db.all(sql, [], (err, rows) => {
+  const scopedId = resolveEmployeeListScope(req, 'manage_customer_requests');
+  const scope = sqlEmployeeMatch('employeeId', scopedId);
+  const sql = `SELECT * FROM customer_requests${scope.sql} ORDER BY date DESC, id DESC`;
+  db.all(sql, scope.params, (err, rows) => {
     if (err) return res.status(400).json({ error: err.message });
     res.json(rows.map(row => {
       let imageUrls = [];
@@ -4196,43 +4284,60 @@ app.get('/customer-requests', (req, res) => {
 });
 
 app.post('/customer-requests', (req, res) => {
-  const { customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, imageUrls } = req.body;
+  const { customerName, customerPhone, productDescription, quantity, notes, date, status, imageUrls } = req.body;
+  const actor = actorEmployeeFields(req, 'manage_customer_requests');
+  const requestedBy = actor.employeeName || String(req.auth?.username || '');
   const imagesJson = imageUrls && Array.isArray(imageUrls) ? JSON.stringify(imageUrls) : null;
-  const sql = `INSERT INTO customer_requests (customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, images) 
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-  db.run(sql, [customerName, customerPhone, productDescription, quantity, notes, date, status || 'معلق', requestedBy, imagesJson], function(err) {
+  const sql = `INSERT INTO customer_requests (customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, employeeId, employeeName, images) 
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  db.run(sql, [customerName, customerPhone, productDescription, quantity, notes, date, status || 'معلق', requestedBy, actor.employeeId, actor.employeeName, imagesJson], function(err) {
     if (err) return res.status(400).json({ error: err.message });
-    res.json({ id: String(this.lastID), customerName, customerPhone, productDescription, quantity, notes, date, status: status || 'معلق', requestedBy, imageUrls: imageUrls || [] });
+    res.json({ id: String(this.lastID), customerName, customerPhone, productDescription, quantity, notes, date, status: status || 'معلق', requestedBy, employeeId: actor.employeeId, employeeName: actor.employeeName, imageUrls: imageUrls || [] });
   });
 });
 
 app.put('/customer-requests/:id', (req, res) => {
-  const { customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, imageUrls } = req.body;
+  const { customerName, customerPhone, productDescription, quantity, notes, date, status, imageUrls } = req.body;
   const imagesJson = imageUrls && Array.isArray(imageUrls) ? JSON.stringify(imageUrls) : null;
-  
-  const sql = `UPDATE customer_requests SET 
-    customerName = COALESCE(?, customerName),
-    customerPhone = COALESCE(?, customerPhone),
-    productDescription = COALESCE(?, productDescription),
-    quantity = COALESCE(?, quantity),
-    notes = COALESCE(?, notes),
-    date = COALESCE(?, date),
-    status = COALESCE(?, status),
-    requestedBy = COALESCE(?, requestedBy),
-    images = COALESCE(?, images)
-    WHERE id = ?`;
-
-  db.run(sql, [customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, imagesJson, req.params.id], function(err) {
-    if (err) return res.status(400).json({ error: err.message });
-    res.json({ id: req.params.id, customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, imageUrls: imageUrls || [] });
+  const applyUpdate = (requestedBy) => {
+    const sql = `UPDATE customer_requests SET 
+      customerName = COALESCE(?, customerName),
+      customerPhone = COALESCE(?, customerPhone),
+      productDescription = COALESCE(?, productDescription),
+      quantity = COALESCE(?, quantity),
+      notes = COALESCE(?, notes),
+      date = COALESCE(?, date),
+      status = COALESCE(?, status),
+      requestedBy = COALESCE(?, requestedBy),
+      images = COALESCE(?, images)
+      WHERE id = ?`;
+    db.run(sql, [customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, imagesJson, req.params.id], function(err) {
+      if (err) return res.status(400).json({ error: err.message });
+      res.json({ id: req.params.id, customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, imageUrls: imageUrls || [] });
+    });
+  };
+  if (canManageScope(req, 'manage_customer_requests')) return applyUpdate(req.body.requestedBy);
+  db.get('SELECT employeeId FROM customer_requests WHERE id = ?', [req.params.id], (gErr, row) => {
+    if (gErr) return res.status(400).json({ error: gErr.message });
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    if (!enforceEmployeeOwner(req, res, row.employeeId, 'manage_customer_requests')) return;
+    applyUpdate(undefined);
   });
 });
 
 app.delete('/customer-requests/:id', (req, res) => {
-  const sql = 'DELETE FROM customer_requests WHERE id = ?';
-  db.run(sql, [req.params.id], function(err) {
-    if (err) return res.status(400).json({ error: err.message });
-    res.json({ message: 'Deleted', changes: this.changes });
+  const runDelete = () => {
+    db.run('DELETE FROM customer_requests WHERE id = ?', [req.params.id], function(err) {
+      if (err) return res.status(400).json({ error: err.message });
+      res.json({ message: 'Deleted', changes: this.changes });
+    });
+  };
+  if (canManageScope(req, 'manage_customer_requests')) return runDelete();
+  db.get('SELECT employeeId FROM customer_requests WHERE id = ?', [req.params.id], (gErr, row) => {
+    if (gErr) return res.status(400).json({ error: gErr.message });
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    if (!enforceEmployeeOwner(req, res, row.employeeId, 'manage_customer_requests')) return;
+    runDelete();
   });
 });
 
@@ -4247,19 +4352,19 @@ function insertNotification(db, type, titleAr, titleEn, messageAr, messageEn, pr
 }
 
 app.get('/notifications', (req, res) => {
-  const employeeId = req.query.employeeId;
-  const isAdmin = req.query.isAdmin === 'true' || req.query.isAdmin === '1';
+  const isAdminUser = isAdminEmployeeRole(req.auth?.role);
+  const employeeId = isAdminUser ? null : String(req.auth?.id || '').trim();
 
   const runQuery = (cb) => {
     let sql, params;
-    if (isAdmin) {
+    if (isAdminUser) {
       sql = 'SELECT * FROM notifications WHERE employeeId IS NULL ORDER BY date DESC';
       params = [];
     } else if (employeeId) {
       sql = 'SELECT * FROM notifications WHERE employeeId = ? ORDER BY date DESC';
       params = [employeeId];
     } else {
-      sql = 'SELECT * FROM notifications ORDER BY date DESC';
+      sql = 'SELECT * FROM notifications WHERE 1=0 ORDER BY date DESC';
       params = [];
     }
     db.all(sql, params, cb);
@@ -4267,7 +4372,7 @@ app.get('/notifications', (req, res) => {
 
   const ensurePaymentDueNotifications = (err, rows, cb) => {
     if (err) return cb(err);
-    if (isAdmin || !employeeId) return cb(null, rows);
+    if (isAdminUser || !employeeId) return cb(null, rows);
     const today = new Date().toISOString().split('T')[0];
     db.all(
       `SELECT id, total, remainingAmount, customerName, dueDate FROM sales 
@@ -4331,17 +4436,17 @@ app.patch('/notifications/:id/read', (req, res) => {
 });
 
 app.patch('/notifications/read-all', (req, res) => {
-  const employeeId = req.query.employeeId;
-  const isAdmin = req.query.isAdmin === 'true' || req.query.isAdmin === '1';
+  const isAdminUser = isAdminEmployeeRole(req.auth?.role);
+  const employeeId = isAdminUser ? null : String(req.auth?.id || '').trim();
   let sql, params;
-  if (isAdmin) {
+  if (isAdminUser) {
     sql = 'DELETE FROM notifications WHERE employeeId IS NULL';
     params = [];
   } else if (employeeId) {
     sql = 'DELETE FROM notifications WHERE employeeId = ?';
     params = [employeeId];
   } else {
-    sql = 'DELETE FROM notifications';
+    sql = 'DELETE FROM notifications WHERE 1=0';
     params = [];
   }
   db.run(sql, params, function(err) {
@@ -4361,21 +4466,15 @@ app.delete('/notifications/:id', (req, res) => {
 // --- Customers ---
 
 function canManageAllCustomers(req) {
-  return (
-    isAdminEmployeeRole(req.auth?.role) ||
-    req.auth?.permissions?.includes('all') ||
-    req.auth?.permissions?.includes('manage_customers')
-  );
+  return canManageScope(req, 'manage_customers');
 }
 
 function getCustomerScopeSql(req) {
-  if (canManageAllCustomers(req)) {
-    return { sql: 'SELECT * FROM customers ORDER BY name', params: [] };
-  }
-  const eid = String(req.auth?.id || '');
+  const scopedId = resolveEmployeeListScope(req, 'manage_customers');
+  const scope = sqlEmployeeMatch('employeeId', scopedId);
   return {
-    sql: 'SELECT * FROM customers WHERE employeeId = ? ORDER BY name',
-    params: [eid],
+    sql: `SELECT * FROM customers${scope.sql} ORDER BY name`,
+    params: scope.params,
   };
 }
 
@@ -4389,13 +4488,9 @@ app.get('/customers', (req, res) => {
 
 app.post('/customers', (req, res) => {
   const { name, phone, email, address, notes, shopName } = req.body;
-  const canAll = canManageAllCustomers(req);
-  const employeeId = canAll && req.body.employeeId
-    ? String(req.body.employeeId)
-    : String(req.auth?.id || '');
-  const employeeName = canAll && req.body.employeeName
-    ? String(req.body.employeeName)
-    : String(req.auth?.name || req.auth?.username || '');
+  const actor = actorEmployeeFields(req, 'manage_customers');
+  const employeeId = actor.employeeId;
+  const employeeName = actor.employeeName;
   const sql = `INSERT INTO customers (name, phone, email, address, notes, shopName, employeeId, employeeName)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
   const params = [name, phone, email, address, notes, shopName || null, employeeId || null, employeeName || null];

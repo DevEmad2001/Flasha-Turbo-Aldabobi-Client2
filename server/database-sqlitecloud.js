@@ -354,6 +354,8 @@ db.serialize(() => {
 // Run sequentially to avoid PRAGMA/ALTER races on SQLite Cloud.
 const sqliteColumnMigrations = [
   ['customer_requests', 'images TEXT'],
+  ['customer_requests', 'employeeId TEXT'],
+  ['customer_requests', 'employeeName TEXT'],
   ['withdrawals', 'createdAt TEXT'],
   ['cash', 'employeeId TEXT'],
   ['cash', 'employeeName TEXT'],
