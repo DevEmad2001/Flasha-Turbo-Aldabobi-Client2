@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: mqbackend
+    env: node
+    rootDir: server
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      # Set in Render Dashboard: Neon “Connection string” as DATABASE_URL (or NEON_DATABASE_URL).
+      # Without it, the API stays on SQLiteCloud and your Neon project stays empty.
+      - key: DATABASE_URL
+        sync: false
+
+  - type: static
+    name: mqfrontend
+    rootDir: .
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_URL
+        value: https://mqbackend-g371.onrender.com
