@@ -66,16 +66,32 @@ function useSqlServerEnv() {
   return isSqlServerConnectionString(url);
 }
 
+function useSqliteCloudEnv() {
+  const dedicated =
+    process.env.SQLITECLOUD_CONNECTION_STRING && String(process.env.SQLITECLOUD_CONNECTION_STRING).trim();
+  if (dedicated) return true;
+  const url = process.env.DATABASE_URL && String(process.env.DATABASE_URL).trim();
+  return isSqliteCloudConnectionString(url);
+}
+
 function detectDatabaseDialect() {
+  const explicit = String(process.env.DB_DIALECT || '').trim().toLowerCase();
+  if (explicit === 'sqlite' || explicit === 'local-sqlite') return 'sqlite';
+  if (explicit === 'sqlserver' || explicit === 'mssql') return 'sqlserver';
+  if (explicit === 'postgres' || explicit === 'postgresql') return 'postgres';
+  if (explicit === 'sqlitecloud') return 'sqlitecloud';
+
   if (useLocalSqliteEnv()) return 'sqlite';
   if (useSqlServerEnv()) return 'sqlserver';
   if (usePostgresEnv()) return 'postgres';
+  if (useSqliteCloudEnv()) return 'sqlitecloud';
   return 'sqlitecloud';
 }
 
 module.exports = {
   isSqliteCloudConnectionString,
   useLocalSqliteEnv,
+  useSqliteCloudEnv,
   isSqlServerConnectionString,
   usePostgresEnv,
   useWindowsSqlAuthEnv,

@@ -6,10 +6,17 @@ services:
     buildCommand: npm install
     startCommand: node server.js
     envVars:
-      # Set in Render Dashboard: Neon “Connection string” as DATABASE_URL (or NEON_DATABASE_URL).
-      # Without it, the API stays on SQLiteCloud and your Neon project stays empty.
+      - key: NODE_ENV
+        value: production
+      # Required — generate: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+      - key: AUTH_TOKEN_SECRET
+        sync: false
+      # SQL Server (ADO.NET style): Server=host;Database=db;User Id=...;Password=...;Encrypt=True;...
       - key: DATABASE_URL
         sync: false
+      # Optional: force dialect if multiple DB env vars are set
+      - key: DB_DIALECT
+        value: sqlserver
 
   - type: static
     name: mqfrontend

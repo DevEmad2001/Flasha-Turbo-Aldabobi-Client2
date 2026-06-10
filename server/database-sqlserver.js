@@ -712,6 +712,8 @@ const ready = (async () => {
   await ensureColumn('customers', 'totalPurchases', 'totalPurchases FLOAT DEFAULT 0');
   await ensureColumn('customers', 'lastPurchaseDate', 'lastPurchaseDate NVARCHAR(50)');
   await ensureColumn('customers', 'shopName', 'shopName NVARCHAR(255)');
+  await ensureColumn('customers', 'employeeId', 'employeeId NVARCHAR(255)');
+  await ensureColumn('customers', 'employeeName', 'employeeName NVARCHAR(255)');
 
   await ensureColumn('lost_items', 'status', 'status NVARCHAR(50) DEFAULT \'missing\'');
   await pool.request().query("UPDATE lost_items SET status = 'missing' WHERE status IS NULL");
@@ -737,6 +739,36 @@ const ready = (async () => {
   if (roleRes.recordset.length === 0) {
     await pool.request().query("INSERT INTO roles (name, permissions) VALUES ('admin', '[]')");
     console.log('Admin role seeded');
+  }
+
+  const employeeRoleRes = await pool.request().query("SELECT permissions FROM roles WHERE name = 'employee'");
+  if (employeeRoleRes.recordset.length > 0) {
+    let perms = [];
+    try {
+      perms = JSON.parse(employeeRoleRes.recordset[0].permissions || '[]');
+    } catch {
+      perms = [];
+    }
+    if (!Array.isArray(perms)) perms = [];
+    const required = [
+      'view_dashboard',
+      'view_customers',
+      'create_customers',
+      'view_external_purchase',
+      'create_external_purchase',
+    ];
+    let changed = false;
+    required.forEach((p) => {
+      if (!perms.includes(p)) {
+        perms.push(p);
+        changed = true;
+      }
+    });
+    if (changed) {
+      const req = pool.request();
+      req.input('perms', JSON.stringify(perms));
+      await req.query("UPDATE roles SET permissions = @perms WHERE name = 'employee'");
+    }
   }
 
   const employeeRes = await pool.request().query("SELECT TOP 1 id FROM employees WHERE username = 'admin'");

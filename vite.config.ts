@@ -2,7 +2,6 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { componentTagger } from "lovable-tagger";
-import obfuscatorPlugin from "vite-plugin-javascript-obfuscator";
 import { VitePWA } from "vite-plugin-pwa";
 
 // Hosts allowed when dev/preview is accessed by hostname (PWA / reverse-proxy checks).
@@ -112,23 +111,16 @@ export default defineConfig(({ mode }) => ({
       devOptions: { enabled: false },
     }),
     mode === "development" && componentTagger(),
-    mode !== "development" &&
-      obfuscatorPlugin({
-        apply: "build",
-        options: {
-          compact: true,
-          controlFlowFlattening: true,
-          controlFlowFlatteningThreshold: 0.5,
-          deadCodeInjection: false,
-          debugProtection: false,
-          stringArray: true,
-          stringArrayEncoding: ["base64"],
-          rotateStringArray: true,
-          renameGlobals: false,
-          target: "browser",
-        },
-      }),
+    // Obfuscation breaks Vite lazy route chunks (404 on /assets/pages/Home). Keep disabled for production.
   ].filter(Boolean),
+  build: {
+    rollupOptions: {
+      output: {
+        chunkFileNames: "assets/[name]-[hash].js",
+        entryFileNames: "assets/[name]-[hash].js",
+      },
+    },
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
