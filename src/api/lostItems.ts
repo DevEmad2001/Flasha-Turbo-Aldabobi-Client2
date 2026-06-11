@@ -8,6 +8,18 @@ export interface LostItem {
   createdBy: string;
   createdAt: string;
   status?: string;
+  employeeId?: string;
+  employeeName?: string;
+  costPrice?: number;
+  salePrice?: number;
+}
+
+export interface SellerAvailableProduct {
+  id: string;
+  name: string;
+  cost?: number;
+  price?: number;
+  availableStock: number;
 }
 
 import { API_BASE_URL } from './config';
@@ -24,7 +36,16 @@ export const createLostItem = async (item: Omit<LostItem, 'id' | 'createdAt'>): 
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(item),
   });
-  if (!response.ok) throw new Error('Failed to create lost item');
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error((body as { error?: string }).error || 'Failed to create lost item');
+  }
+  return response.json();
+};
+
+export const getSellerAvailableProducts = async (employeeId: string): Promise<SellerAvailableProduct[]> => {
+  const response = await fetch(`${API_BASE_URL}/employees/${employeeId}/available-products`);
+  if (!response.ok) return [];
   return response.json();
 };
 

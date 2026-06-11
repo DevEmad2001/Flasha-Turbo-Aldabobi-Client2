@@ -186,6 +186,10 @@ if (!isSqlServer && dbDialect !== 'sqlitecloud') {
   ensureColumn('sales', 'discount_amount REAL DEFAULT 0');
   ensureColumn('sales', 'final_total REAL DEFAULT 0');
   ensureColumn('lost_items', 'status TEXT DEFAULT \'missing\'');
+  ensureColumn('lost_items', 'employeeId TEXT');
+  ensureColumn('lost_items', 'employeeName TEXT');
+  ensureColumn('lost_items', 'costPrice REAL DEFAULT 0');
+  ensureColumn('lost_items', 'salePrice REAL DEFAULT 0');
   ensureColumn('customers', 'shopName TEXT');
   ensureColumn('customers', 'employeeId TEXT');
   ensureColumn('customers', 'employeeName TEXT');
@@ -2097,6 +2101,7 @@ const restoreMainWarehouseProductStock = (productId, qty, cb) => {
 const MOVEMENT_DAMAGE = 'Damage';
 const DAMAGE_SOURCE_PRODUCT = 'Product';
 const DAMAGE_SOURCE_RETURN = 'Return';
+const DAMAGE_SOURCE_EMPLOYEE = 'EmployeeWarehouse';
 
 const damageNowIso = () => new Date().toISOString();
 
@@ -2267,6 +2272,123 @@ const damageProductFromMainStock = (body, cb) => {
       }
     );
   });
+};
+
+/** إتلاف من مستودع الموظف — يخصم من employee_warehouses ويسجّل في damage_records */
+const damageProductFromEmployeeStock = (body, cb) => {
+  const employeeId = String(body.employeeId || '').trim();
+  const employeeName = body.employeeName != null ? String(body.employeeName) : null;
+  const productId = String(body.productId || '').trim();
+  const qty = Math.abs(Number(body.quantity) || 0);
+  const reason = String(body.reason || '').trim() || 'إتلاف';
+  const notes = body.notes != null ? String(body.notes) : null;
+  const createdBy = body.createdBy != null ? String(body.createdBy) : null;
+
+  if (!employeeId) return cb(new Error('معرّف الموظف مطلوب'));
+  if (!productId) return cb(new Error('معرّف المنتج مطلوب'));
+  if (qty <= 0) return cb(new Error('الكمية يجب أن تكون أكبر من صفر'));
+
+  const finishDamage = (productName, unitPrice) => {
+    const ts = damageNowIso();
+    recordDamageAuditTrail(
+      {
+        productId,
+        productName,
+        quantity: qty,
+        unitPrice,
+        reason,
+        sourceType: DAMAGE_SOURCE_EMPLOYEE,
+        sourceId: employeeId,
+        createdBy,
+        notes,
+        createdAt: ts,
+        employeeId,
+        employeeName,
+      },
+      (recErr, damageId) => {
+        if (recErr) {
+          db.run('ROLLBACK');
+          return cb(recErr);
+        }
+        db.run('COMMIT', (cErr) => {
+          if (cErr) return cb(cErr);
+          cb(null, {
+            id: damageId,
+            productId,
+            productName,
+            quantity: qty,
+            unitPrice,
+            total: Math.round(qty * unitPrice * 100) / 100,
+            reason,
+            sourceType: DAMAGE_SOURCE_EMPLOYEE,
+            sourceId: employeeId,
+            employeeId,
+            employeeName,
+            createdBy,
+            createdAt: ts,
+            notes,
+          });
+        });
+      }
+    );
+  };
+
+  db.serialize(() => {
+    db.run('BEGIN TRANSACTION');
+
+    if (productId.toLowerCase().startsWith('ext:')) {
+      const extId = productId.replace(/^ext:/i, '').trim();
+      db.get('SELECT productName, cost FROM external_purchases WHERE id = ?', [extId], (extErr, extRow) => {
+        if (extErr) {
+          db.run('ROLLBACK');
+          return cb(extErr);
+        }
+        const productName = extRow?.productName || productId;
+        const unitPrice = Number(extRow?.cost) || 0;
+        applyEmployeeWarehouseExtDelta(employeeId, productId, -qty, (dedErr) => {
+          if (dedErr) {
+            db.run('ROLLBACK');
+            return cb(dedErr);
+          }
+          finishDamage(productName, unitPrice);
+        });
+      });
+      return;
+    }
+
+    db.get(
+      'SELECT id, name, cost FROM products WHERE CAST(id AS TEXT) = CAST(? AS TEXT)',
+      [productId],
+      (err, row) => {
+        if (err) {
+          db.run('ROLLBACK');
+          return cb(err);
+        }
+        if (!row) {
+          db.run('ROLLBACK');
+          return cb(new Error('المنتج غير موجود'));
+        }
+        const unitPrice = Number(row.cost) || 0;
+        applyEmployeeWarehouseDelta(employeeId, String(row.id), -qty, (dedErr) => {
+          if (dedErr) {
+            db.run('ROLLBACK');
+            return cb(dedErr);
+          }
+          finishDamage(row.name, unitPrice);
+        });
+      }
+    );
+  });
+};
+
+const applyLostItemStockDelta = (employeeId, productId, delta, cb) => {
+  const pid = String(productId || '');
+  const d = Number(delta) || 0;
+  if (d === 0) return cb(null);
+  if (pid.toLowerCase().startsWith('ext:')) {
+    return applyEmployeeWarehouseExtDelta(employeeId, pid, d, cb);
+  }
+  return applyEmployeeWarehouseDelta(employeeId, pid, d, cb);
 };
 
 const applySaleStockDeduction = (employeeId, productId, qty, sellerIsAdmin, cb) => {
@@ -3347,12 +3469,20 @@ app.put('/withdrawals/:id', (req, res) => {
 // --- Damage warehouse & stock movements ---
 
 app.get('/damage-records', (req, res) => {
-  const { date, dateFrom, dateTo, productId } = req.query;
+  const { date, dateFrom, dateTo, productId, employeeId, sourceType } = req.query;
   let sql = 'SELECT * FROM damage_records WHERE 1=1';
   const params = [];
   if (productId) {
     sql += ' AND CAST(productId AS TEXT) = CAST(? AS TEXT)';
     params.push(String(productId));
+  }
+  if (employeeId) {
+    sql += ' AND sourceType = ? AND CAST(sourceId AS TEXT) = CAST(? AS TEXT)';
+    params.push(DAMAGE_SOURCE_EMPLOYEE, String(employeeId));
+  }
+  if (sourceType) {
+    sql += ' AND sourceType = ?';
+    params.push(String(sourceType));
   }
   if (date) {
     sql += ' AND createdAt LIKE ?';
@@ -3442,6 +3572,18 @@ app.post('/damage-records/manual', (req, res) => {
     if (err) return res.status(400).json({ error: err.message });
     res.status(201).json(result);
   });
+});
+
+// POST /damage-records/employee — إتلاف من مستودع الموظف
+app.post('/damage-records/employee', (req, res) => {
+  const { employeeId, employeeName, productId, quantity, reason, notes, createdBy } = req.body || {};
+  damageProductFromEmployeeStock(
+    { employeeId, employeeName, productId, quantity, reason, notes, createdBy },
+    (err, result) => {
+      if (err) return res.status(400).json({ error: err.message });
+      res.status(201).json(result);
+    }
+  );
 });
 
 app.get('/stock-movements', (req, res) => {
@@ -5414,28 +5556,162 @@ app.get('/accounting/dashboard', (req, res) => {
   });
 });
 
+/** يحدد البائع المسؤول عن المفقود: من السجل، أو الطلب، أو مطابقة createdBy باسم موظف */
+const resolveLostItemSeller = (item, body, cb) => {
+  const storedEmpId = String(item?.employeeId || '').trim();
+  if (storedEmpId) {
+    return cb(null, storedEmpId, item.employeeName || body?.employeeName || null);
+  }
+  const bodyEmpId = String(body?.employeeId || '').trim();
+  if (bodyEmpId) {
+    return db.get(
+      'SELECT id, name FROM employees WHERE CAST(id AS TEXT) = CAST(? AS TEXT)',
+      [bodyEmpId],
+      (err, row) => {
+        if (err) return cb(err);
+        if (!row) return cb(new Error('البائع المحدد غير موجود'));
+        cb(null, String(row.id), row.name);
+      }
+    );
+  }
+  const createdBy = String(item?.createdBy || '').trim();
+  if (createdBy) {
+    return db.get(
+      'SELECT id, name FROM employees WHERE TRIM(name) = TRIM(?)',
+      [createdBy],
+      (err, row) => {
+        if (err) return cb(err);
+        if (row) return cb(null, String(row.id), row.name);
+        cb(new Error('لا يوجد بائع مرتبط بهذا العنصر — اختر البائع يدوياً'));
+      }
+    );
+  }
+  cb(new Error('لا يوجد بائع مرتبط بهذا العنصر — اختر البائع يدوياً'));
+};
+
 // Lost Items CRUD Endpoints
 app.get('/lost-items', (req, res) => {
-  const sql = 'SELECT * FROM lost_items ORDER BY createdAt DESC';
+  const sql = `
+    SELECT li.*,
+      COALESCE(NULLIF(TRIM(li.employeeId), ''), CAST(e.id AS TEXT)) AS employeeId,
+      COALESCE(NULLIF(TRIM(li.employeeName), ''), e.name) AS employeeName
+    FROM lost_items li
+    LEFT JOIN employees e ON TRIM(e.name) = TRIM(li.createdBy)
+    ORDER BY li.createdAt DESC
+  `;
   db.all(sql, [], (err, rows) => {
     if (err) return res.status(400).json({ error: err.message });
-    res.json(rows.map(r => ({ ...r, id: String(r.id) })));
+    res.json(
+      (rows || []).map((r) => ({
+        ...r,
+        id: String(r.id),
+        employeeId: r.employeeId != null ? String(r.employeeId) : undefined,
+        costPrice: r.costPrice != null ? Number(r.costPrice) : undefined,
+        salePrice: r.salePrice != null ? Number(r.salePrice) : undefined,
+      }))
+    );
   });
 });
 
 app.post('/lost-items', (req, res) => {
-  const { productId, productName, quantity, dateLost, notes, createdBy } = req.body;
+  const { productId, productName, quantity, dateLost, notes, createdBy, employeeId, employeeName } = req.body;
+  const qty = Math.abs(Number(quantity) || 1);
+  const empId = String(employeeId || '').trim();
+
+  if (!empId) return res.status(400).json({ error: 'معرّف البائع (الموظف) مطلوب' });
+  if (!productId) return res.status(400).json({ error: 'معرّف المنتج مطلوب' });
+  if (qty <= 0) return res.status(400).json({ error: 'الكمية يجب أن تكون أكبر من صفر' });
+
   const createdAt = new Date().toISOString();
-  const sql = `INSERT INTO lost_items (productId, productName, quantity, dateLost, notes, createdBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)`;
-  db.run(sql, [productId, productName, quantity || 1, dateLost, notes, createdBy, createdAt], function(err) {
-    if (err) return res.status(400).json({ error: err.message });
-    res.json({ id: String(this.lastID), productId, productName, quantity, dateLost, notes, createdBy, createdAt });
+  const pid = String(productId);
+
+  const insertLostItem = (resolvedName, costPrice, salePrice) => {
+    const sql = `INSERT INTO lost_items (productId, productName, quantity, dateLost, notes, createdBy, createdAt, employeeId, employeeName, costPrice, salePrice, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'missing')`;
+    db.run(
+      sql,
+      [pid, resolvedName || productName, qty, dateLost, notes, createdBy, createdAt, empId, employeeName || null, costPrice, salePrice],
+      function (err) {
+        if (err) {
+          db.run('ROLLBACK');
+          return res.status(400).json({ error: err.message });
+        }
+        db.run('COMMIT', (commitErr) => {
+          if (commitErr) return res.status(400).json({ error: commitErr.message });
+          res.json({
+            id: String(this.lastID),
+            productId: pid,
+            productName: resolvedName || productName,
+            quantity: qty,
+            dateLost,
+            notes,
+            createdBy,
+            createdAt,
+            employeeId: empId,
+            employeeName: employeeName || null,
+            costPrice,
+            salePrice,
+            status: 'missing',
+            stockAdjusted: true,
+            stockDelta: -qty,
+          });
+        });
+      }
+    );
+  };
+
+  db.serialize(() => {
+    db.run('BEGIN TRANSACTION');
+
+    if (pid.toLowerCase().startsWith('ext:')) {
+      const extId = pid.replace(/^ext:/i, '').trim();
+      db.get('SELECT productName, cost, priceMid FROM external_purchases WHERE id = ?', [extId], (extErr, extRow) => {
+        if (extErr) {
+          db.run('ROLLBACK');
+          return res.status(400).json({ error: extErr.message });
+        }
+        const costPrice = Number(extRow?.cost) || 0;
+        const salePrice = Number(extRow?.priceMid) || costPrice;
+        applyEmployeeWarehouseExtDelta(empId, pid, -qty, (dedErr) => {
+          if (dedErr) {
+            db.run('ROLLBACK');
+            return res.status(400).json({ error: dedErr.message });
+          }
+          insertLostItem(extRow?.productName || productName, costPrice, salePrice);
+        });
+      });
+      return;
+    }
+
+    db.get(
+      'SELECT id, name, cost, price FROM products WHERE CAST(id AS TEXT) = CAST(? AS TEXT)',
+      [pid],
+      (err, row) => {
+        if (err) {
+          db.run('ROLLBACK');
+          return res.status(400).json({ error: err.message });
+        }
+        if (!row) {
+          db.run('ROLLBACK');
+          return res.status(400).json({ error: 'المنتج غير موجود' });
+        }
+        const costPrice = Number(row.cost) || 0;
+        const salePrice = Number(row.price) || costPrice;
+        applyEmployeeWarehouseDelta(empId, String(row.id), -qty, (dedErr) => {
+          if (dedErr) {
+            db.run('ROLLBACK');
+            return res.status(400).json({ error: dedErr.message });
+          }
+          insertLostItem(row.name || productName, costPrice, salePrice);
+        });
+      }
+    );
   });
 });
 
 app.put('/lost-items/:id', (req, res) => {
   const { id } = req.params;
-  const { productId, productName, quantity, dateLost, notes, status, action } = req.body;
+  const { productId, productName, quantity, dateLost, notes, status, action, employeeId, employeeName } = req.body;
 
   console.log('[lost-items PUT] id=%s body=%j', id, req.body);
 
@@ -5444,11 +5720,12 @@ app.put('/lost-items/:id', (req, res) => {
     if (!productId) {
       return res.status(400).json({ error: 'productId is required for update' });
     }
-    const sql = `UPDATE lost_items SET productId = ?, productName = ?, quantity = ?, dateLost = ?, notes = ? WHERE id = ?`;
-    db.run(sql, [productId, productName, quantity, dateLost, notes, id], function(err) {
+    const sql = `UPDATE lost_items SET productId = ?, productName = ?, quantity = ?, dateLost = ?, notes = ?,
+      employeeId = COALESCE(?, employeeId), employeeName = COALESCE(?, employeeName) WHERE id = ?`;
+    db.run(sql, [productId, productName, quantity, dateLost, notes, employeeId || null, employeeName || null, id], function(err) {
       if (err) return res.status(400).json({ error: err.message });
       if (!this.changes) return res.status(404).json({ error: 'Lost item not found' });
-      res.json({ id, productId, productName, quantity, dateLost, notes });
+      res.json({ id, productId, productName, quantity, dateLost, notes, employeeId, employeeName });
     });
     return;
   }
@@ -5485,15 +5762,15 @@ app.put('/lost-items/:id', (req, res) => {
       return;
     }
 
-    // --- Action: restock → increment stock + delete record ---
+    // --- Action: restock → إرجاع لمستودع البائع + حذف السجل ---
     if (action === 'restock') {
-      db.run('BEGIN TRANSACTION', [], (beginErr) => {
-        if (beginErr) return res.status(400).json({ error: beginErr.message });
+      resolveLostItemSeller(item, req.body, (resolveErr, empId, empName) => {
+        if (resolveErr) return res.status(400).json({ error: resolveErr.message });
 
-        db.run(
-          'UPDATE products SET stock = stock + ? WHERE id = ?',
-          [item.quantity, item.productId],
-          function(stockErr) {
+        db.run('BEGIN TRANSACTION', [], (beginErr) => {
+          if (beginErr) return res.status(400).json({ error: beginErr.message });
+
+          applyLostItemStockDelta(empId, item.productId, item.quantity, (stockErr) => {
             if (stockErr) return respondError(stockErr);
 
             db.run('DELETE FROM lost_items WHERE id = ?', [id], function(delErr) {
@@ -5502,27 +5779,29 @@ app.put('/lost-items/:id', (req, res) => {
               db.run('COMMIT', [], (commitErr) => {
                 if (commitErr) return res.status(400).json({ error: commitErr.message });
                 res.json({
-                  message: 'تم نقل العنصر إلى المستودع الرئيسي وحذفه من قائمة المفقودات',
+                  message: 'تم إرجاع العنصر إلى مستودع البائع وحذفه من قائمة المفقودات',
                   stockAdjusted: true,
                   stockDelta: item.quantity,
+                  employeeId: empId,
+                  employeeName: empName || null,
                 });
               });
             });
-          }
-        );
+          });
+        });
       });
       return;
     }
 
-    // --- Reversal: changing from 'found' back to 'missing' → decrement stock ---
+    // --- Reversal: changing from 'found' back to 'missing' → خصم من مستودع البائع ---
     if (currentStatus === 'found' && status !== 'found') {
-      db.run('BEGIN TRANSACTION', [], (beginErr) => {
-        if (beginErr) return res.status(400).json({ error: beginErr.message });
+      resolveLostItemSeller(item, req.body, (resolveErr, empId) => {
+        if (resolveErr) return res.status(400).json({ error: resolveErr.message });
 
-        db.run(
-          'UPDATE products SET stock = stock - ? WHERE id = ?',
-          [item.quantity, item.productId],
-          function(stockErr) {
+        db.run('BEGIN TRANSACTION', [], (beginErr) => {
+          if (beginErr) return res.status(400).json({ error: beginErr.message });
+
+          applyLostItemStockDelta(empId, item.productId, -item.quantity, (stockErr) => {
             if (stockErr) return respondError(stockErr);
 
             db.run(
@@ -5541,12 +5820,13 @@ app.put('/lost-items/:id', (req, res) => {
                     status,
                     stockAdjusted: true,
                     stockDelta: -item.quantity,
+                    employeeId: empId,
                   });
                 });
               }
             );
-          }
-        );
+          });
+        });
       });
       return;
     }

@@ -1,5 +1,5 @@
 import { useState, useRef, useMemo } from "react";
-import { Plus, Search, Filter, History, Edit, Trash2, Package, Loader2, FolderPlus, Upload, RefreshCw, ImageIcon, X, FileSpreadsheet, FileText, LayoutGrid, Table as TableIcon, Download, ChevronDown, AlertTriangle, Camera, Scan } from "lucide-react";
+import { Plus, Search, Filter, History, Edit, Trash2, Package, Loader2, FolderPlus, Upload, RefreshCw, ImageIcon, X, FileSpreadsheet, FileText, LayoutGrid, Table as TableIcon, Download, ChevronDown, AlertTriangle, Camera, Scan, Type } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -35,6 +35,7 @@ import { getCategories, createCategory, deleteCategory } from "@/api/categories"
 import { toast } from "sonner";
 import VersionInput from "@/components/VersionInput";
 import BarcodeScannerModal from "@/components/BarcodeScannerModal";
+import TextOcrModal from "@/components/TextOcrModal";
 import { ProductImageCarousel } from "@/components/ProductImageCarousel";
 import {
   Table,
@@ -155,6 +156,38 @@ export default function Products() {
   const addBarcodeImageRef = useRef<HTMLInputElement>(null);
   const editBarcodeImageRef = useRef<HTMLInputElement>(null);
   const [scannerTarget, setScannerTarget] = useState<"add" | "edit" | null>(null);
+  const [nameOcrTarget, setNameOcrTarget] = useState<"add" | "edit" | null>(null);
+  const addNameImageRef = useRef<HTMLInputElement>(null);
+  const editNameImageRef = useRef<HTMLInputElement>(null);
+
+  const applyProductNameFromOcr = (text: string, target: "add" | "edit") => {
+    if (target === "add") {
+      setNewProduct((prev) => ({ ...prev, name: text }));
+    } else {
+      setEditProduct((prev) => ({ ...prev, name: text }));
+    }
+    toast.success(isRTL ? `تم قراءة الاسم: ${text}` : `Name read: ${text}`);
+  };
+
+  const readNameFromImageFile = async (file: File, target: "add" | "edit") => {
+    const imageUrl = URL.createObjectURL(file);
+    try {
+      const { createWorker } = await import("tesseract.js");
+      const worker = await createWorker("ara+eng");
+      const { data } = await worker.recognize(imageUrl);
+      await worker.terminate();
+      const text = (data.text || "").split("\n").map((l) => l.trim()).filter(Boolean).join(" ").replace(/\s{2,}/g, " ").trim();
+      if (text) {
+        applyProductNameFromOcr(text, target);
+      } else {
+        toast.error(isRTL ? "لم يتم العثور على نص" : "No text found");
+      }
+    } catch {
+      toast.error(isRTL ? "فشل قراءة النص من الصورة" : "Failed to read text from image");
+    } finally {
+      URL.revokeObjectURL(imageUrl);
+    }
+  };
 
   // Image preview states
   const [newImagePreview, setNewImagePreview] = useState<string>("");
@@ -919,12 +952,47 @@ export default function Products() {
                 <div className="grid grid-cols-2 gap-2">
                   <div className="col-span-2">
                     <Label className="text-xs">اسم المنتج *</Label>
-                    <Input 
-                      value={newProduct.name}
-                      onChange={(e) => setNewProduct({...newProduct, name: e.target.value})}
-                      placeholder="اسم المنتج"
-                      className="h-8 text-sm"
-                    />
+                    <div className="flex gap-1.5">
+                      <Input 
+                        value={newProduct.name}
+                        onChange={(e) => setNewProduct({...newProduct, name: e.target.value})}
+                        placeholder="اسم المنتج"
+                        className="h-8 text-sm flex-1"
+                        dir="auto"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0 h-8 px-2"
+                        title={isRTL ? "قراءة الاسم بالكاميرا" : "Read name with camera"}
+                        onClick={() => setNameOcrTarget("add")}
+                      >
+                        <Camera size={12} />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0 h-8 px-2"
+                        title={isRTL ? "قراءة الاسم من صورة" : "Read name from image"}
+                        onClick={() => addNameImageRef.current?.click()}
+                      >
+                        <Type size={12} />
+                      </Button>
+                      <input
+                        ref={addNameImageRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          await readNameFromImageFile(file, "add");
+                          if (addNameImageRef.current) addNameImageRef.current.value = "";
+                        }}
+                      />
+                    </div>
                   </div>
                   <div className="col-span-2">
                     <Label className="text-xs">الفئة *</Label>
@@ -1430,11 +1498,47 @@ export default function Products() {
           <div className="space-y-4 mt-4">
             <div>
               <Label>اسم المنتج *</Label>
-              <Input 
-                value={editProduct.name}
-                onChange={(e) => setEditProduct({...editProduct, name: e.target.value})}
-                placeholder="اسم المنتج"
-              />
+              <div className="flex gap-2">
+                <Input 
+                  value={editProduct.name}
+                  onChange={(e) => setEditProduct({...editProduct, name: e.target.value})}
+                  placeholder="اسم المنتج"
+                  className="flex-1"
+                  dir="auto"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  title={isRTL ? "قراءة الاسم بالكاميرا" : "Read name with camera"}
+                  onClick={() => setNameOcrTarget("edit")}
+                >
+                  <Camera size={14} />
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  title={isRTL ? "قراءة الاسم من صورة" : "Read name from image"}
+                  onClick={() => editNameImageRef.current?.click()}
+                >
+                  <Type size={14} />
+                </Button>
+                <input
+                  ref={editNameImageRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    await readNameFromImageFile(file, "edit");
+                    if (editNameImageRef.current) editNameImageRef.current.value = "";
+                  }}
+                />
+              </div>
             </div>
             <div>
               <Label>الفئة *</Label>
@@ -1771,6 +1875,15 @@ export default function Products() {
             setEditProduct({ ...editProduct, barcode: code });
           }
           setScannerTarget(null);
+        }}
+      />
+
+      <TextOcrModal
+        open={nameOcrTarget !== null}
+        onClose={() => setNameOcrTarget(null)}
+        onDetect={(text) => {
+          if (nameOcrTarget) applyProductNameFromOcr(text, nameOcrTarget);
+          setNameOcrTarget(null);
         }}
       />
       </div>

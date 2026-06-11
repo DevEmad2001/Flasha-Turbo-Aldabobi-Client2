@@ -150,7 +150,15 @@ function requiredPermissions(req) {
   }
   if (/^\/cash/.test(path)) return read ? ['view_daily_cash'] : ['manage_daily_cash'];
   if (/^\/accounting/.test(path)) return ['view_accounting'];
-  if (/^\/lost-items/.test(path)) return ['admin'];
+  if (/^\/lost-items/.test(path)) {
+    return byMethod(
+      ['view_lost_items', 'manage_lost_items'],
+      'create_lost_items',
+      'edit_lost_items',
+      'delete_lost_items',
+      'manage_lost_items'
+    );
+  }
   return ['admin'];
 }
 

@@ -3,7 +3,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -11,10 +13,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Search, Warehouse, Package, ArrowDownToLine, ShoppingCart, ArrowRightLeft, RotateCcw, PackageCheck, Eye, FileSpreadsheet } from "lucide-react";
+import { Search, Warehouse, Package, ArrowDownToLine, ShoppingCart, ArrowRightLeft, RotateCcw, PackageCheck, Eye, FileSpreadsheet, AlertTriangle, Loader2 } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { getDamageRecords, createDamageFromEmployeeStock } from "@/api/damageRecords";
 import { getEmployeeWarehouses, getEmployeeRecord, EmployeeWarehouse, WarehouseProduct } from "@/api/employeeWarehouses";
 import { ProductImageCarousel } from "@/components/ProductImageCarousel";
 import { getProducts, type Product } from "@/api/products";
@@ -212,6 +215,11 @@ export default function EmployeeWarehouses() {
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeWarehouse | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<AggregatedProduct | null>(null);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const [isDamageOpen, setIsDamageOpen] = useState(false);
+  const [damageQuantity, setDamageQuantity] = useState("1");
+  const [damageReason, setDamageReason] = useState("");
+  const [damageNotes, setDamageNotes] = useState("");
+  const queryClient = useQueryClient();
 
   const effectiveEmployee = useMemo(() => {
     if (isAdmin) return selectedEmployee ?? null;
@@ -224,6 +232,40 @@ export default function EmployeeWarehouses() {
     queryFn: () => getEmployeeRecord(effectiveEmployee!.id),
     enabled: !!effectiveEmployee?.id,
   });
+
+  const { data: employeeDamageRecords = [], isLoading: damageLoading } = useQuery({
+    queryKey: ["damage-records", "employee", effectiveEmployee?.id],
+    queryFn: () => getDamageRecords({ employeeId: String(effectiveEmployee!.id) }),
+    enabled: !!effectiveEmployee?.id,
+  });
+
+  const damageMutation = useMutation({
+    mutationFn: createDamageFromEmployeeStock,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["damage-records"] });
+      queryClient.invalidateQueries({ queryKey: ["employeeWarehouses"] });
+      queryClient.invalidateQueries({ queryKey: ["employeeRecord", effectiveEmployee?.id] });
+      toast.success(t("تم تسجيل الإتلاف بنجاح", "Damage recorded successfully"));
+      setIsDamageOpen(false);
+      setIsDetailsOpen(false);
+      setDamageQuantity("1");
+      setDamageReason("");
+      setDamageNotes("");
+      setSelectedProduct(null);
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || t("فشل تسجيل الإتلاف", "Failed to record damage"));
+    },
+  });
+
+  const totalDamageQty = useMemo(
+    () => employeeDamageRecords.reduce((sum, r) => sum + (r.quantity || 0), 0),
+    [employeeDamageRecords]
+  );
+  const totalDamageValue = useMemo(
+    () => employeeDamageRecords.reduce((sum, r) => sum + (r.total || 0), 0),
+    [employeeDamageRecords]
+  );
 
   const aggregatedProducts = useMemo(
     () => {
@@ -419,6 +461,43 @@ export default function EmployeeWarehouses() {
               </CardContent>
             </Card>
           </div>
+
+          {/* جرد الإتلاف */}
+          <Card className="border-destructive/30 bg-destructive/5">
+            <CardContent className="p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="text-destructive" size={20} />
+                  <h3 className="font-semibold">{t("جرد الإتلاف", "Damage Inventory")}</h3>
+                </div>
+                <div className="flex gap-4 text-sm">
+                  <span>{t("الكمية", "Qty")}: <strong>{totalDamageQty}</strong></span>
+                  <span>{t("القيمة", "Value")}: <strong>{totalDamageValue.toFixed(2)} {currency}</strong></span>
+                </div>
+              </div>
+              {damageLoading ? (
+                <p className="text-sm text-muted-foreground">{t("جاري التحميل...", "Loading...")}</p>
+              ) : employeeDamageRecords.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{t("لا توجد سجلات إتلاف لهذا الموظف", "No damage records for this employee")}</p>
+              ) : (
+                <div className="max-h-40 overflow-y-auto space-y-2">
+                  {employeeDamageRecords.slice(0, 10).map((rec) => (
+                    <div key={rec.id} className="flex justify-between items-center text-sm bg-background/60 rounded-lg px-3 py-2">
+                      <span className="font-medium truncate">{rec.productName}</span>
+                      <span className="text-muted-foreground shrink-0 ms-2">
+                        {rec.quantity} × {rec.unitPrice?.toFixed(2)} = {rec.total?.toFixed(2)} {currency}
+                      </span>
+                    </div>
+                  ))}
+                  {employeeDamageRecords.length > 10 && (
+                    <p className="text-xs text-muted-foreground text-center">
+                      +{employeeDamageRecords.length - 10} {t("سجلات أخرى", "more records")}
+                    </p>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
           {/* Search */}
           <div className="relative max-w-md">
@@ -655,6 +734,104 @@ export default function EmployeeWarehouses() {
                   </div>
                 )}
               </div>
+              {(() => {
+                const avail = (selectedProduct.withdrawn || 0) + (selectedProduct.external || 0);
+                if (avail <= 0) return null;
+                return (
+                  <Button
+                    variant="destructive"
+                    className="w-full gap-2"
+                    onClick={() => {
+                      setDamageQuantity("1");
+                      setDamageReason("");
+                      setDamageNotes("");
+                      setIsDamageOpen(true);
+                    }}
+                  >
+                    <AlertTriangle size={16} />
+                    {t("إتلاف من المستودع", "Dispose from Warehouse")}
+                  </Button>
+                );
+              })()}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Damage Dialog */}
+      <Dialog open={isDamageOpen} onOpenChange={setIsDamageOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-destructive">
+              <AlertTriangle size={18} />
+              {t("إتلاف منتج", "Dispose Product")}
+            </DialogTitle>
+          </DialogHeader>
+          {selectedProduct && effectiveEmployee && (
+            <div className="space-y-4">
+              <p className="text-sm font-medium">{t(selectedProduct.nameAr, selectedProduct.nameEn)}</p>
+              <p className="text-xs text-muted-foreground">
+                {t("المتاح", "Available")}: {(selectedProduct.withdrawn || 0) + (selectedProduct.external || 0)}
+              </p>
+              <div className="space-y-2">
+                <Label>{t("الكمية", "Quantity")}</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={(selectedProduct.withdrawn || 0) + (selectedProduct.external || 0)}
+                  value={damageQuantity}
+                  onChange={(e) => setDamageQuantity(e.target.value)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>{t("سبب الإتلاف", "Reason")} *</Label>
+                <Input
+                  value={damageReason}
+                  onChange={(e) => setDamageReason(e.target.value)}
+                  placeholder={t("مثال: تالف، كسر...", "e.g. damaged, broken...")}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>{t("ملاحظات", "Notes")}</Label>
+                <Textarea
+                  value={damageNotes}
+                  onChange={(e) => setDamageNotes(e.target.value)}
+                  rows={2}
+                />
+              </div>
+              <DialogFooter>
+                <Button
+                  variant="destructive"
+                  disabled={damageMutation.isPending}
+                  onClick={() => {
+                    const qty = parseInt(damageQuantity, 10);
+                    const maxAvail = (selectedProduct.withdrawn || 0) + (selectedProduct.external || 0);
+                    if (!Number.isFinite(qty) || qty <= 0 || qty > maxAvail) {
+                      toast.error(t("أدخل كمية صحيحة", "Enter a valid quantity"));
+                      return;
+                    }
+                    if (!damageReason.trim()) {
+                      toast.error(t("سبب الإتلاف مطلوب", "Damage reason is required"));
+                      return;
+                    }
+                    damageMutation.mutate({
+                      employeeId: String(effectiveEmployee.id),
+                      employeeName: effectiveEmployee.employeeName || effectiveEmployee.nameAr,
+                      productId: selectedProduct.productId,
+                      quantity: qty,
+                      reason: damageReason.trim(),
+                      notes: damageNotes.trim() || undefined,
+                      createdBy: user?.name || user?.username,
+                    });
+                  }}
+                >
+                  {damageMutation.isPending ? (
+                    <Loader2 className="animate-spin" size={16} />
+                  ) : (
+                    t("تأكيد الإتلاف", "Confirm Disposal")
+                  )}
+                </Button>
+              </DialogFooter>
             </div>
           )}
         </DialogContent>

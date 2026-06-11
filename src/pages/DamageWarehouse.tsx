@@ -47,6 +47,9 @@ const sourceLabel = (row: DamageRecord, ar: boolean) => {
   if (row.sourceType === "Return") {
     return ar ? `مرتجع #${row.sourceId || "—"}` : `Return #${row.sourceId || "—"}`;
   }
+  if (row.sourceType === "EmployeeWarehouse") {
+    return ar ? `مستودع موظف #${row.sourceId || "—"}` : `Employee warehouse #${row.sourceId || "—"}`;
+  }
   return ar ? "منتج / مخزون رئيسي" : "Product / main stock";
 };
 

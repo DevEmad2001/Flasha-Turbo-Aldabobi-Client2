@@ -323,12 +323,15 @@ function runSeed(app, db, isPostgres, isSqlServer) {
     for (let i = 0; i < 8; i++) {
       const prodIdx = Math.floor(Math.random() * products.length);
       const p = products[prodIdx];
-      exec('lostItems', `INSERT INTO lost_items (productId, productName, quantity, dateLost, notes, createdBy, createdAt)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      const empIdx = Math.floor(Math.random() * employees.length);
+      const emp = employees[empIdx];
+      const sellerId = String(empIdx + 1);
+      exec('lostItems', `INSERT INTO lost_items (productId, productName, quantity, dateLost, notes, createdBy, createdAt, employeeId, employeeName, costPrice, salePrice, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'missing')`,
         [String(prodIdx + 1), p.name, Math.floor(Math.random() * 3) + 1,
          daysAgo(Math.floor(Math.random() * 30)),
          lostReasons[Math.floor(Math.random() * lostReasons.length)],
-         employees[Math.floor(Math.random() * employees.length)].name, now]);
+         emp.name, now, sellerId, emp.name, p.cost, p.price]);
     }
 
     // 21. External Purchases

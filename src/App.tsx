@@ -88,7 +88,7 @@ const App = () => (
                             <Route path="/transfers" element={<PermissionGuard permission="view_transfers"><Transfers /></PermissionGuard>} />
                             <Route path="/returns" element={<PermissionGuard permission="view_returns"><Returns /></PermissionGuard>} />
                             <Route path="/damage-warehouse" element={<PermissionGuard permission="view_damage_warehouse"><DamageWarehouse /></PermissionGuard>} />
-                            <Route path="/lost-items" element={<PermissionGuard permission="admin"><LostItems /></PermissionGuard>} />
+                            <Route path="/lost-items" element={<PermissionGuard permission="view_lost_items" permissionOr={["manage_lost_items"]}><LostItems /></PermissionGuard>} />
                             <Route path="/daily-sales-summary" element={<PermissionGuard permission="view_daily_sales_summary" permissionOr={["view_sales"]}><DailySalesSummary /></PermissionGuard>} />
                             <Route path="/customers" element={<PermissionGuard permission="view_customers"><Customers /></PermissionGuard>} />
                             <Route path="/notifications" element={<PermissionGuard permission="view_notifications"><Notifications /></PermissionGuard>} />
