@@ -147,11 +147,60 @@ function pickSqlServerPoolConfig() {
 
 const sqlServerConnectionString = pickSqlServerPoolConfig();
 
-/** إعدادات mssql مع مهلات أطول — تقلّل ECONNRESET أثناء تهيئة المخطط على Render/Azure */
+function normalizeAdoNetKey(key) {
+  return String(key || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]/g, '');
+}
+
+function parseAdoNetConnectionString(connStr) {
+  const map = {};
+  for (const part of String(connStr).split(';')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq === -1) continue;
+    map[normalizeAdoNetKey(trimmed.slice(0, eq))] = trimmed.slice(eq + 1).trim();
+  }
+  return map;
+}
+
+function parseServerPart(serverVal) {
+  const raw = String(serverVal || '').trim();
+  if (!raw) return { server: '', port: undefined, options: {} };
+  if (/^np:/i.test(raw)) return { server: raw, port: undefined, options: {} };
+  const comma = raw.match(/^([^,]+),(\d+)$/);
+  if (comma) return { server: comma[1].trim(), port: parseInt(comma[2], 10), options: {} };
+  if (raw.includes('\\')) {
+    const [host, instance] = raw.split('\\');
+    return { server: host.trim(), port: undefined, options: { instanceName: instance.trim() } };
+  }
+  return { server: raw, port: undefined, options: {} };
+}
+
+/** يحوّل سلسلة ADO.NET إلى كائن mssql/tedious (يتطلب config.server) */
 function buildSqlServerMssqlConfig() {
   if (!sqlServerConnectionString) return null;
-  return {
-    connectionString: sqlServerConnectionString,
+
+  const map = parseAdoNetConnectionString(sqlServerConnectionString);
+  const serverVal = map.server || map.datasource || map.address || map.addr || map.networkaddress;
+  const database = map.database || map.initialcatalog;
+  const user = map.userid || map.uid || map.user;
+  const password = map.password || map.pwd;
+  const trusted = truthyEnv(map.trustedconnection || map.integratedsecurity, false);
+  const serverInfo = parseServerPart(serverVal);
+
+  const encrypt =
+    map.encrypt === undefined ? !trusted : truthyEnv(map.encrypt, false);
+  const trustServerCertificate =
+    map.trustservercertificate === undefined
+      ? true
+      : truthyEnv(map.trustservercertificate, false);
+
+  const config = {
+    server: serverInfo.server,
+    database,
     connectionTimeout: parseInt(process.env.SQL_SERVER_CONNECTION_TIMEOUT_MS || '60000', 10),
     requestTimeout: parseInt(process.env.SQL_SERVER_REQUEST_TIMEOUT_MS || '180000', 10),
     pool: {
@@ -160,9 +209,32 @@ function buildSqlServerMssqlConfig() {
       idleTimeoutMillis: parseInt(process.env.SQL_SERVER_POOL_IDLE_MS || '60000', 10),
     },
     options: {
+      encrypt,
+      trustServerCertificate,
       enableArithAbort: true,
+      ...serverInfo.options,
     },
   };
+
+  if (serverInfo.port) config.port = serverInfo.port;
+  if (trusted) {
+    config.options.trustedConnection = true;
+  } else {
+    config.user = user;
+    config.password = password;
+  }
+
+  if (!config.server) {
+    throw new Error('SQL Server connection string is missing Server= (or Data Source=).');
+  }
+  if (!config.database) {
+    throw new Error('SQL Server connection string is missing Database= (or Initial Catalog=).');
+  }
+  if (!trusted && (!config.user || config.password === undefined)) {
+    throw new Error('SQL Server connection string is missing User Id= and Password=.');
+  }
+
+  return config;
 }
 
 const sqlServerPoolConfig = buildSqlServerMssqlConfig();
