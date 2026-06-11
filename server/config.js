@@ -145,21 +145,43 @@ function pickSqlServerPoolConfig() {
   return null;
 }
 
-const sqlServerPoolConfig = pickSqlServerPoolConfig();
+const sqlServerConnectionString = pickSqlServerPoolConfig();
+
+/** إعدادات mssql مع مهلات أطول — تقلّل ECONNRESET أثناء تهيئة المخطط على Render/Azure */
+function buildSqlServerMssqlConfig() {
+  if (!sqlServerConnectionString) return null;
+  return {
+    connectionString: sqlServerConnectionString,
+    connectionTimeout: parseInt(process.env.SQL_SERVER_CONNECTION_TIMEOUT_MS || '60000', 10),
+    requestTimeout: parseInt(process.env.SQL_SERVER_REQUEST_TIMEOUT_MS || '180000', 10),
+    pool: {
+      max: parseInt(process.env.SQL_SERVER_POOL_MAX || '10', 10),
+      min: parseInt(process.env.SQL_SERVER_POOL_MIN || '1', 10),
+      idleTimeoutMillis: parseInt(process.env.SQL_SERVER_POOL_IDLE_MS || '60000', 10),
+    },
+    options: {
+      enableArithAbort: true,
+    },
+  };
+}
+
+const sqlServerPoolConfig = buildSqlServerMssqlConfig();
 
 const _portLog = (process.env.SQL_SERVER_PORT || '').trim();
 const _instLog = (process.env.SQL_SERVER_INSTANCE || '').trim();
-if (sqlServerPoolConfig && typeof sqlServerPoolConfig === 'string') {
-  if (truthyEnv(process.env.SQL_SERVER_USE_NAMED_PIPE, false) && /\bServer\s*=\s*np:/i.test(sqlServerPoolConfig)) {
+if (sqlServerConnectionString && typeof sqlServerConnectionString === 'string') {
+  if (truthyEnv(process.env.SQL_SERVER_USE_NAMED_PIPE, false) && /\bServer\s*=\s*np:/i.test(sqlServerConnectionString)) {
     console.log('[config] SQL Server via named pipe (SQL_SERVER_PIPE_INSTANCE):', process.env.SQL_SERVER_PIPE_INSTANCE || 'MSSQLSERVER');
   } else if (_portLog) {
     console.log('[config] SQL Server using explicit TCP port (SQL_SERVER_PORT):', _portLog);
   } else if (_instLog) {
     console.log('[config] SQL Server named instance (SQL_SERVER_INSTANCE):', _instLog, '(requires SQL Browser service)');
   }
+  const host = extractServerHostFromConnStr(sqlServerConnectionString);
+  if (host) console.log('[config] SQL Server host:', host);
 }
 
 module.exports = {
   sqlServerPoolConfig,
-  sqlServerConnectionString: typeof sqlServerPoolConfig === 'string' ? sqlServerPoolConfig : '',
+  sqlServerConnectionString: typeof sqlServerConnectionString === 'string' ? sqlServerConnectionString : '',
 };

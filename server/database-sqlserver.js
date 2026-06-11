@@ -12,6 +12,50 @@ if (!sqlServerPoolConfig) {
 const tls = new AsyncLocalStorage();
 const pool = new sql.ConnectionPool(sqlServerPoolConfig);
 
+function isTransientSqlError(err) {
+  const code = String(err?.code || err?.originalError?.code || err?.number || '');
+  const msg = String(err?.message || err?.originalError?.message || '');
+  return (
+    code === 'ECONNRESET' ||
+    code === 'ESOCKET' ||
+    code === 'ETIMEOUT' ||
+    code === 'ECONNCLOSED' ||
+    /connection.*(lost|broken|reset|closed)|socket hang up|read ECONNRESET/i.test(msg)
+  );
+}
+
+async function ensurePoolConnected() {
+  if (!pool.connected) {
+    await pool.connect();
+  }
+}
+
+async function runWithRetry(label, fn, maxAttempts = 4) {
+  let lastErr;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await ensurePoolConnected();
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientSqlError(err) || attempt === maxAttempts) {
+        console.error(`[SQL Server init] ${label} failed:`, err.message);
+        throw err;
+      }
+      console.warn(
+        `[SQL Server init] ${label} transient error (attempt ${attempt}/${maxAttempts}): ${err.message}`
+      );
+      try {
+        await pool.close();
+      } catch {
+        /* ignore */
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500 * attempt));
+    }
+  }
+  throw lastErr;
+}
+
 function normalizeParams(params) {
   if (params == null) return [];
   const arr = Array.isArray(params) ? params : [params];
@@ -646,41 +690,62 @@ const TABLE_DEFINITIONS = [
 ];
 
 async function ensureColumn(table, columnName, definition) {
-  const request = pool.request();
-  request.input('table', table);
-  request.input('column', columnName);
-  const exists = await request.query(`
-    SELECT 1 AS ok
-    FROM sys.columns c
-    JOIN sys.tables t ON t.object_id = c.object_id
-    WHERE t.name = @table AND c.name = @column
-  `);
-  if (exists.recordset.length) return;
-  await pool.request().query(`ALTER TABLE ${table} ADD ${definition}`);
+  await runWithRetry(`ensureColumn ${table}.${columnName}`, async () => {
+    const request = pool.request();
+    request.input('table', table);
+    request.input('column', columnName);
+    const exists = await request.query(`
+      SELECT 1 AS ok
+      FROM sys.columns c
+      JOIN sys.tables t ON t.object_id = c.object_id
+      WHERE t.name = @table AND c.name = @column
+    `);
+    if (exists.recordset.length) return;
+    await pool.request().query(`ALTER TABLE ${table} ADD ${definition}`);
+  });
 }
 
 async function ensureUniqueIndex(name, table, columns) {
-  const request = pool.request();
-  request.input('indexName', name);
-  const exists = await request.query(`SELECT 1 AS ok FROM sys.indexes WHERE name = @indexName`);
-  if (exists.recordset.length) return;
-  await pool.request().query(`CREATE UNIQUE INDEX ${name} ON ${table} (${columns})`);
+  await runWithRetry(`ensureUniqueIndex ${name}`, async () => {
+    const request = pool.request();
+    request.input('indexName', name);
+    const exists = await request.query(`SELECT 1 AS ok FROM sys.indexes WHERE name = @indexName`);
+    if (exists.recordset.length) return;
+
+    const dupCheck = await pool.request().query(`
+      SELECT TOP 1 1 AS hasDup
+      FROM ${table}
+      GROUP BY ${columns}
+      HAVING COUNT(*) > 1
+    `);
+    if (dupCheck.recordset.length) {
+      console.warn(`[SQL Server] Skip unique index ${name}: duplicate rows in ${table}`);
+      return;
+    }
+    await pool.request().query(`CREATE UNIQUE INDEX ${name} ON ${table} (${columns})`);
+  });
 }
 
 async function ensureIndex(name, table, columns) {
-  const request = pool.request();
-  request.input('indexName', name);
-  const exists = await request.query(`SELECT 1 AS ok FROM sys.indexes WHERE name = @indexName`);
-  if (exists.recordset.length) return;
-  await pool.request().query(`CREATE INDEX ${name} ON ${table} (${columns})`);
+  await runWithRetry(`ensureIndex ${name}`, async () => {
+    const request = pool.request();
+    request.input('indexName', name);
+    const exists = await request.query(`SELECT 1 AS ok FROM sys.indexes WHERE name = @indexName`);
+    if (exists.recordset.length) return;
+    await pool.request().query(`CREATE INDEX ${name} ON ${table} (${columns})`);
+  });
 }
 
 const ready = (async () => {
-  await pool.connect();
+  await runWithRetry('pool.connect', async () => {
+    await pool.connect();
+  });
   console.log('Connected to SQL Server.');
 
   for (const statement of TABLE_DEFINITIONS) {
-    await pool.request().query(statement);
+    await runWithRetry('table definition', async () => {
+      await pool.request().query(statement);
+    });
   }
 
   await ensureColumn('products', 'price', 'price FLOAT');
@@ -718,7 +783,13 @@ const ready = (async () => {
   await ensureColumn('customers', 'employeeName', 'employeeName NVARCHAR(255)');
 
   await ensureColumn('lost_items', 'status', 'status NVARCHAR(50) DEFAULT \'missing\'');
-  await pool.request().query("UPDATE lost_items SET status = 'missing' WHERE status IS NULL");
+  await ensureColumn('lost_items', 'employeeId', 'employeeId NVARCHAR(255)');
+  await ensureColumn('lost_items', 'employeeName', 'employeeName NVARCHAR(255)');
+  await ensureColumn('lost_items', 'costPrice', 'costPrice FLOAT DEFAULT 0');
+  await ensureColumn('lost_items', 'salePrice', 'salePrice FLOAT DEFAULT 0');
+  await runWithRetry('lost_items status backfill', async () => {
+    await pool.request().query("UPDATE lost_items SET status = 'missing' WHERE status IS NULL");
+  });
 
   await ensureUniqueIndex('ux_employee_warehouses_employee_product', 'employee_warehouses', 'employeeId, productId');
   await ensureIndex('idx_sale_items_sale', 'sale_items', 'saleId');
@@ -737,62 +808,66 @@ const ready = (async () => {
   await ensureIndex('idx_notifications_employee_date', 'notifications', 'employeeId, date');
   await ensureIndex('idx_notifications_type_related_employee', 'notifications', 'type, relatedId, employeeId');
 
-  const roleRes = await pool.request().query("SELECT TOP 1 id FROM roles WHERE name = 'admin'");
-  if (roleRes.recordset.length === 0) {
-    await pool.request().query("INSERT INTO roles (name, permissions) VALUES ('admin', '[]')");
-    console.log('Admin role seeded');
-  }
-
-  const employeeRoleRes = await pool.request().query("SELECT permissions FROM roles WHERE name = 'employee'");
-  if (employeeRoleRes.recordset.length > 0) {
-    let perms = [];
-    try {
-      perms = JSON.parse(employeeRoleRes.recordset[0].permissions || '[]');
-    } catch {
-      perms = [];
+  await runWithRetry('seed roles/employees', async () => {
+    const roleRes = await pool.request().query("SELECT TOP 1 id FROM roles WHERE name = 'admin'");
+    if (roleRes.recordset.length === 0) {
+      await pool.request().query("INSERT INTO roles (name, permissions) VALUES ('admin', '[]')");
+      console.log('Admin role seeded');
     }
-    if (!Array.isArray(perms)) perms = [];
-    const required = [
-      'view_dashboard',
-      'view_customers',
-      'create_customers',
-      'view_external_purchase',
-      'create_external_purchase',
-    ];
-    let changed = false;
-    required.forEach((p) => {
-      if (!perms.includes(p)) {
-        perms.push(p);
-        changed = true;
+
+    const employeeRoleRes = await pool.request().query("SELECT permissions FROM roles WHERE name = 'employee'");
+    if (employeeRoleRes.recordset.length > 0) {
+      let perms = [];
+      try {
+        perms = JSON.parse(employeeRoleRes.recordset[0].permissions || '[]');
+      } catch {
+        perms = [];
       }
-    });
-    if (changed) {
-      const req = pool.request();
-      req.input('perms', JSON.stringify(perms));
-      await req.query("UPDATE roles SET permissions = @perms WHERE name = 'employee'");
+      if (!Array.isArray(perms)) perms = [];
+      const required = [
+        'view_dashboard',
+        'view_customers',
+        'create_customers',
+        'view_external_purchase',
+        'create_external_purchase',
+      ];
+      let changed = false;
+      required.forEach((p) => {
+        if (!perms.includes(p)) {
+          perms.push(p);
+          changed = true;
+        }
+      });
+      if (changed) {
+        const req = pool.request();
+        req.input('perms', JSON.stringify(perms));
+        await req.query("UPDATE roles SET permissions = @perms WHERE name = 'employee'");
+      }
     }
-  }
 
-  const employeeRes = await pool.request().query("SELECT TOP 1 id FROM employees WHERE username = 'admin'");
-  if (employeeRes.recordset.length === 0) {
-    const req = pool.request();
-    req.input('name', 'مدير النظام');
-    req.input('username', 'admin');
-    req.input('password', 'admin');
-    req.input('phone', '');
-    req.input('role', 'admin');
-    await req.query("INSERT INTO employees (name, username, password, phone, role, salary, startDate, status) VALUES (@name, @username, @password, @phone, @role, 0, '', 'active')");
-    console.log('Admin employee seeded');
-  }
+    const employeeRes = await pool.request().query("SELECT TOP 1 id FROM employees WHERE username = 'admin'");
+    if (employeeRes.recordset.length === 0) {
+      const req = pool.request();
+      req.input('name', 'مدير النظام');
+      req.input('username', 'admin');
+      req.input('password', 'admin');
+      req.input('phone', '');
+      req.input('role', 'admin');
+      await req.query(
+        "INSERT INTO employees (name, username, password, phone, role, salary, startDate, status) VALUES (@name, @username, @password, @phone, @role, 0, '', 'active')"
+      );
+      console.log('Admin employee seeded');
+    }
 
-  try {
-    await pool.request().query(`
-      IF NOT EXISTS (SELECT 1 FROM dbo.app_settings WHERE setting_key = N'session_idle_timeout_minutes')
-        INSERT INTO dbo.app_settings (setting_key, setting_value) VALUES (N'session_idle_timeout_minutes', N'3');
-    `);
-  } catch (e) {
-    console.warn('[SQL Server] app_settings seed:', e.message);
-  }
+    try {
+      await pool.request().query(`
+        IF NOT EXISTS (SELECT 1 FROM dbo.app_settings WHERE setting_key = N'session_idle_timeout_minutes')
+          INSERT INTO dbo.app_settings (setting_key, setting_value) VALUES (N'session_idle_timeout_minutes', N'3');
+      `);
+    } catch (e) {
+      console.warn('[SQL Server] app_settings seed:', e.message);
+    }
+  });
 
   console.log('=== SQL Server schema ready ===');
 })();
