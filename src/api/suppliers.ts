@@ -22,7 +22,10 @@ export const createSupplier = async (supplier: Omit<Supplier, 'id'>): Promise<Su
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(supplier),
   });
-  if (!response.ok) throw new Error('Failed to create supplier');
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error((body as { error?: string }).error || 'Failed to create supplier');
+  }
   return response.json();
 };
 

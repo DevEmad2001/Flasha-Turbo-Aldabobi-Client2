@@ -141,9 +141,17 @@ function requiredPermissions(req) {
     return byMethod(['view_customers'], 'create_customers', 'edit_customers', 'delete_customers', 'manage_customers');
   }
   if (/^\/suppliers/.test(path)) {
-    return read
-      ? ['view_external_purchase', 'view_accounting']
-      : ['manage_external_purchase', 'manage_accounting'];
+    const supplierPerms = byMethod(
+      ['view_external_purchase', 'view_accounting'],
+      'create_external_purchase',
+      'edit_external_purchase',
+      'delete_external_purchase',
+      'manage_external_purchase'
+    );
+    if (!read) {
+      return [...new Set([...supplierPerms, 'manage_accounting'])];
+    }
+    return supplierPerms;
   }
   if (/^\/expenses/.test(path)) {
     return byMethod(['view_expenses'], 'create_expenses', 'edit_expenses', 'delete_expenses', 'manage_expenses');
