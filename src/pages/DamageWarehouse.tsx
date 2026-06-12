@@ -28,9 +28,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getDamageRecords, createDamageFromProduct, type DamageRecord } from "@/api/damageRecords";
+import { getDamageRecords, createDamageFromProduct, createDamageFromEmployeeStock, type DamageRecord } from "@/api/damageRecords";
 import { getProducts, type Product } from "@/api/products";
+import { getEmployeeWarehouses } from "@/api/employeeWarehouses";
+import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { API_BASE_URL } from "@/api/config";
@@ -53,8 +56,16 @@ const sourceLabel = (row: DamageRecord, ar: boolean) => {
   return ar ? "منتج / مخزون رئيسي" : "Product / main stock";
 };
 
+type DamageProductOption = {
+  id: string;
+  name: string;
+  stock: number;
+};
+
 export default function DamageWarehouse() {
   const { language } = useLanguage();
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin" || user?.role === "مدير النظام";
   const isRTL = language === "ar";
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
@@ -63,7 +74,6 @@ export default function DamageWarehouse() {
 
   // Manual damage modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [productSearch, setProductSearch] = useState("");
   const [formProductId, setFormProductId] = useState("");
   const [formQuantity, setFormQuantity] = useState("");
   const [formReason, setFormReason] = useState("");
@@ -98,14 +108,69 @@ export default function DamageWarehouse() {
   const { data: products = [] } = useQuery({
     queryKey: ["products"],
     queryFn: getProducts,
+    enabled: isAdmin,
   });
 
+  const { data: employeeWarehouses = [] } = useQuery({
+    queryKey: ["employeeWarehouses", "damage", user?.id],
+    queryFn: () => getEmployeeWarehouses(user?.id),
+    enabled: !isAdmin && !!user?.id,
+  });
+
+  const employeeDamageProducts = useMemo((): DamageProductOption[] => {
+    if (isAdmin) return [];
+    const warehouse =
+      employeeWarehouses.find((w: { id?: string; employeeId?: string }) => String(w.id ?? w.employeeId) === String(user?.id)) ||
+      employeeWarehouses[0];
+    if (!warehouse?.products?.length) return [];
+    const map = new Map<string, DamageProductOption>();
+    for (const p of warehouse.products) {
+      const rawPid = String(p.productId ?? p.id ?? "");
+      if (!rawPid) continue;
+      const isWithdrawn = p.status === "withdrawn" || p.status == null || p.status === "";
+      const isExternal = p.status === "external";
+      if (!isWithdrawn && !isExternal) continue;
+      const qty = Number(p.quantity) || 0;
+      if (qty <= 0) continue;
+      const key = rawPid;
+      const existing = map.get(key);
+      const name = p.nameAr || p.nameEn || p.name || p.productName || key;
+      if (existing) {
+        existing.stock += qty;
+      } else {
+        map.set(key, { id: key, name, stock: qty });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, "ar"));
+  }, [employeeWarehouses, isAdmin, user?.id]);
+
+  const damageProductOptions = useMemo((): DamageProductOption[] => {
+    if (isAdmin) {
+      return products.map((p) => ({
+        id: String(p.id),
+        name: p.name,
+        stock: Number(p.stock) || 0,
+      }));
+    }
+    return employeeDamageProducts;
+  }, [isAdmin, products, employeeDamageProducts]);
+
   const createMutation = useMutation({
-    mutationFn: (payload: { productId: string; quantity: number; reason: string; notes?: string }) =>
-      createDamageFromProduct(payload),
+    mutationFn: async (payload: { productId: string; quantity: number; reason: string; notes?: string }) => {
+      if (isAdmin) {
+        return createDamageFromProduct(payload);
+      }
+      return createDamageFromEmployeeStock({
+        ...payload,
+        employeeId: String(user?.id),
+        employeeName: user?.name || user?.username,
+        createdBy: user?.name || user?.username,
+      });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["damage-records"] });
       queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["employeeWarehouses"] });
       toast.success(isRTL ? "تم تسجيل المادة التالفة وخصمها من المخزن بنجاح" : "Defective item recorded and deducted from stock");
       setIsModalOpen(false);
       resetForm();
@@ -117,24 +182,15 @@ export default function DamageWarehouse() {
   });
 
   const resetForm = () => {
-    setProductSearch("");
     setFormProductId("");
     setFormQuantity("");
     setFormReason("");
     setFormNotes("");
   };
 
-  const filteredProducts = useMemo(() => {
-    const q = productSearch.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.barcode?.toLowerCase().includes(q)
-    );
-  }, [products, productSearch]);
+  const filteredProducts = damageProductOptions;
 
-  const selectedProduct = products.find((p) => p.id === formProductId);
+  const selectedProduct = damageProductOptions.find((p) => p.id === formProductId);
 
   const handleSubmit = () => {
     if (!formProductId) {
@@ -144,6 +200,14 @@ export default function DamageWarehouse() {
     const qty = Number(formQuantity);
     if (!qty || qty <= 0) {
       toast.error(isRTL ? "يرجى إدخال كمية صالحة" : "Please enter a valid quantity");
+      return;
+    }
+    if (selectedProduct && qty > selectedProduct.stock) {
+      toast.error(
+        isRTL
+          ? `الكمية أكبر من المتوفر في ${isAdmin ? "المخزون الرئيسي" : "مستودعك"} (${selectedProduct.stock})`
+          : `Quantity exceeds available stock (${selectedProduct.stock})`
+      );
       return;
     }
     if (!formReason) {
@@ -273,39 +337,40 @@ export default function DamageWarehouse() {
             <DialogTitle>{isRTL ? "إضافة مادة تالفة يدوي" : "Add Defective Item Manually"}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 mt-2">
-            {/* Product search + select */}
             <div>
-              <Label>{isRTL ? "المنتج" : "Product"}</Label>
-              <Input
-                value={productSearch}
-                onChange={(e) => setProductSearch(e.target.value)}
-                placeholder={isRTL ? "ابحث عن منتج..." : "Search for a product..."}
-                className="mb-2"
+              <Label>
+                {isRTL
+                  ? isAdmin
+                    ? "المنتج (المخزون الرئيسي)"
+                    : "المنتج (مستودعي)"
+                  : isAdmin
+                    ? "Product (main stock)"
+                    : "Product (my warehouse)"}
+              </Label>
+              <SearchableSelect
+                className="mt-1"
+                dir={isRTL ? "rtl" : "ltr"}
+                value={formProductId}
+                onValueChange={setFormProductId}
+                placeholder={isRTL ? "اختر المنتج..." : "Select product..."}
+                searchPlaceholder={isRTL ? "ابحث عن منتج..." : "Search product..."}
+                emptyText={isRTL ? "لا توجد نتائج" : "No results"}
+                options={filteredProducts.map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                  hint: isRTL ? `متاح: ${p.stock}` : `avail: ${p.stock}`,
+                }))}
               />
-              <Select value={formProductId} onValueChange={setFormProductId}>
-                <SelectTrigger>
-                  <SelectValue placeholder={isRTL ? "اختر المنتج" : "Select product"} />
-                </SelectTrigger>
-                <SelectContent className="max-h-60">
-                  {filteredProducts.length === 0 ? (
-                    <div className="p-2 text-sm text-muted-foreground text-center">
-                      {isRTL ? "لا توجد نتائج" : "No results"}
-                    </div>
-                  ) : (
-                    filteredProducts.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        <span className="flex items-center gap-2">
-                          <span>{p.name}</span>
-                          <span className="text-xs text-muted-foreground">({p.stock || 0})</span>
-                        </span>
-                      </SelectItem>
-                    ))
-                  )}
-                </SelectContent>
-              </Select>
               {selectedProduct && (
                 <p className="text-xs text-muted-foreground mt-1">
-                  {isRTL ? "المخزون المتوفر" : "Available stock"}: {selectedProduct.stock || 0}
+                  {isRTL
+                    ? isAdmin
+                      ? "المتوفر في المخزون الرئيسي"
+                      : "المتوفر في مستودعك"
+                    : isAdmin
+                      ? "Main stock available"
+                      : "Your warehouse available"}
+                  : {selectedProduct.stock || 0}
                 </p>
               )}
             </div>
@@ -316,6 +381,7 @@ export default function DamageWarehouse() {
               <Input
                 type="number"
                 min={1}
+                max={selectedProduct?.stock || undefined}
                 value={formQuantity}
                 onChange={(e) => setFormQuantity(e.target.value)}
                 placeholder="1"

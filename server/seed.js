@@ -63,7 +63,7 @@ function runSeed(app, db, isPostgres, isSqlServer) {
 
     // 3. Roles
     exec('roles', 'INSERT OR IGNORE INTO roles (name, permissions) VALUES (?, ?)', ['admin', '["all"]']);
-    exec('roles', 'INSERT OR IGNORE INTO roles (name, permissions) VALUES (?, ?)', ['employee', '["view_dashboard","view_products","view_sales","view_pos","view_returns","view_customers","create_customers","view_external_purchase","create_external_purchase"]']);
+    exec('roles', 'INSERT OR IGNORE INTO roles (name, permissions) VALUES (?, ?)', ['employee', '["view_dashboard","view_products","view_sales","view_pos","view_returns","create_returns","view_customers","create_customers","view_external_purchase","create_external_purchase","view_lost_items","create_lost_items","view_damage_warehouse","manage_damage_warehouse","view_employee_warehouses"]']);
 
     // 4. Products (30+ items)
     const products = [

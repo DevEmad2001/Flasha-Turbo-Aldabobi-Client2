@@ -43,6 +43,7 @@ import { getEmployees } from "@/api/employees";
 import { getSales } from "@/api/sales";
 import { getReturns, createReturn, updateReturn, updateReturnStatus, deleteReturn, Return, ReturnProduct } from "@/api/returns";
 import { getEmployeeWarehouses } from "@/api/employeeWarehouses";
+import { useLocation } from "react-router-dom";
 
 // Types
 // Return and ReturnProduct interfaces are imported from API
@@ -55,6 +56,7 @@ const warehouseReasons = [
 ];
 
 const customerReasons = [
+  "استبدال",
   "منتج تالف",
   "عيب مصنعي",
   "غير مطابق",
@@ -67,6 +69,7 @@ const POS_CASH_CUSTOMER_ID = "unknown";
 
 export default function Returns() {
   const { language } = useLanguage();
+  const location = useLocation();
   const { user, hasPermission } = useAuth();
   const isAdmin = user?.role === 'admin' || user?.role === 'مدير النظام';
   const canCreateReturns = isAdmin || hasPermission('manage_returns') || hasPermission('create_returns');
@@ -295,6 +298,17 @@ export default function Returns() {
       return { ...p, stock: adjusted };
     }).filter(p => p.stock > 0);
   }, [products, returnType, user?.id, pendingWarehouseReturnQty]);
+
+  useEffect(() => {
+    const preset = (location.state as { presetReturn?: { returnType?: "مستودعي" | "عميل"; customerId?: string; reason?: string } })?.presetReturn;
+    if (!preset?.returnType) return;
+    setReturnType(preset.returnType);
+    setStep(2);
+    setIsAddDialogOpen(true);
+    if (preset.customerId) setSelectedCustomerId(preset.customerId);
+    if (preset.reason) setReason(preset.reason);
+    window.history.replaceState({}, document.title);
+  }, [location.state]);
 
   // عند إرجاع مستودعي: اختيار كل الفئات تلقائياً (وعند وصول بيانات المستودع لاحقاً) حتى لا تبقى القائمة فارغة
   useEffect(() => {

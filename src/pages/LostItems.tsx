@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Pencil, Trash2, Search, SearchX, FileDown } from "lucide-react";
 import { exportExcelFile } from "@/lib/exportExcel";
@@ -45,6 +45,7 @@ import { getEmployees } from "@/api/employees";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
+import { SearchableSelect } from "@/components/SearchableSelect";
 
 const LostItemsPage = () => {
   const { t, isRTL } = useLanguage();
@@ -55,6 +56,7 @@ const LostItemsPage = () => {
   const canCreate = hasPermission("create_lost_items") || hasPermission("manage_lost_items");
   const canEdit = hasPermission("edit_lost_items") || hasPermission("manage_lost_items");
   const canDelete = hasPermission("delete_lost_items") || hasPermission("manage_lost_items");
+  const isAdmin = user?.role === "admin" || user?.role === "مدير النظام";
 
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFrom, setDateFrom] = useState("");
@@ -196,8 +198,10 @@ const LostItemsPage = () => {
     },
   });
 
+  const defaultSellerId = isAdmin ? "" : String(user?.id || "");
+
   const resetForm = () => {
-    setFormSellerId("");
+    setFormSellerId(defaultSellerId);
     setFormProductId("");
     setFormProductName("");
     setFormQuantity(1);
@@ -207,6 +211,28 @@ const LostItemsPage = () => {
     setFormSalePrice(0);
     setFormMaxQty(0);
   };
+
+  useEffect(() => {
+    if (isAddOpen && !isAdmin && user?.id) {
+      setFormSellerId(String(user.id));
+    }
+  }, [isAddOpen, isAdmin, user?.id]);
+
+  const lockedSellerName = useMemo(() => {
+    if (!user?.id) return "";
+    const emp = employees.find((e) => String(e.id) === String(user.id));
+    return emp?.name || user.name || user.username || "";
+  }, [employees, user]);
+
+  const productSelectOptions = useMemo(
+    () =>
+      sellerProducts.map((p: SellerAvailableProduct) => ({
+        value: String(p.id),
+        label: p.name || String(p.id),
+        hint: `${t("متوفر", "avail")}: ${p.availableStock}`,
+      })),
+    [sellerProducts, t]
+  );
 
   const handleSellerChange = (value: string) => {
     setFormSellerId(value);
@@ -246,16 +272,17 @@ const LostItemsPage = () => {
       });
       return;
     }
-    const seller = employees.find((emp) => String(emp.id) === formSellerId);
+    const sellerId = isAdmin ? formSellerId : String(user?.id || formSellerId);
+    const seller = employees.find((emp) => String(emp.id) === sellerId);
     createMutation.mutate({
       productId: formProductId,
       productName: formProductName,
       quantity: formQuantity,
       dateLost: formDateLost || new Date().toISOString().slice(0, 10),
       notes: formNotes,
-      createdBy: user?.name || "",
-      employeeId: formSellerId,
-      employeeName: seller?.name || "",
+      createdBy: user?.name || user?.username || "",
+      employeeId: sellerId,
+      employeeName: seller?.name || lockedSellerName || user?.name || "",
     });
   };
 
@@ -490,34 +517,47 @@ const LostItemsPage = () => {
             <form onSubmit={handleCreate}>
               <div className="grid gap-4 py-4">
                 <div className="grid gap-2">
-                  <Label htmlFor="add-seller">{t("البائع (موظف/أدمن)", "Seller (Employee/Admin)")}</Label>
-                  <Select value={formSellerId} onValueChange={handleSellerChange} required>
-                    <SelectTrigger id="add-seller" dir={isRTL ? "rtl" : "ltr"}>
-                      <SelectValue placeholder={t("اختر البائع...", "Select seller...")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {employees.map((emp) => (
-                        <SelectItem key={emp.id} value={String(emp.id)}>
-                          {emp.name} ({emp.role})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Label htmlFor="add-seller">{t("البائع", "Seller")}</Label>
+                  {isAdmin ? (
+                    <Select value={formSellerId} onValueChange={handleSellerChange} required>
+                      <SelectTrigger id="add-seller" dir={isRTL ? "rtl" : "ltr"}>
+                        <SelectValue placeholder={t("اختر البائع...", "Select seller...")} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {employees.map((emp) => (
+                          <SelectItem key={emp.id} value={String(emp.id)}>
+                            {emp.name} ({emp.role})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      id="add-seller"
+                      value={lockedSellerName}
+                      readOnly
+                      disabled
+                      className="bg-muted"
+                      dir="auto"
+                    />
+                  )}
                 </div>
                 <div className="grid gap-2">
                   <Label htmlFor="add-product">{t("المنتج من مستودع البائع", "Product from seller warehouse")}</Label>
-                  <Select value={formProductId} onValueChange={handleProductChange} required disabled={!formSellerId}>
-                    <SelectTrigger id="add-product" dir={isRTL ? "rtl" : "ltr"}>
-                      <SelectValue placeholder={formSellerId ? t("اختر منتج...", "Select product...") : t("اختر البائع أولاً", "Select seller first")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {sellerProducts.map((p) => (
-                        <SelectItem key={p.id} value={String(p.id)}>
-                          {p.name} ({t("متوفر", "avail")}: {p.availableStock})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <SearchableSelect
+                    dir={isRTL ? "rtl" : "ltr"}
+                    value={formProductId}
+                    onValueChange={handleProductChange}
+                    disabled={!formSellerId}
+                    placeholder={
+                      formSellerId
+                        ? t("اختر منتج...", "Select product...")
+                        : t("اختر البائع أولاً", "Select seller first")
+                    }
+                    searchPlaceholder={t("ابحث عن منتج...", "Search product...")}
+                    emptyText={t("لا توجد منتجات متاحة", "No available products")}
+                    options={productSelectOptions}
+                  />
                 </div>
                 {formProductId && (
                   <div className="grid grid-cols-2 gap-3 p-3 rounded-lg bg-muted/40 border">
@@ -533,17 +573,12 @@ const LostItemsPage = () => {
                     </div>
                   </div>
                 )}
-                <div className="grid gap-2">
-                  <Label htmlFor="add-product-name">{t("اسم المنتج", "Product Name")}</Label>
-                  <Input
-                    id="add-product-name"
-                    value={formProductName}
-                    onChange={(e) => setFormProductName(e.target.value)}
-                    placeholder={t("اسم المنتج", "Product name")}
-                    dir="auto"
-                    required
-                  />
-                </div>
+                {formProductName && (
+                  <div className="grid gap-2">
+                    <Label>{t("اسم المنتج", "Product Name")}</Label>
+                    <Input value={formProductName} readOnly className="bg-muted" dir="auto" />
+                  </div>
+                )}
                 <div className="grid gap-2">
                   <Label htmlFor="add-quantity">{t("الكمية", "Quantity")}</Label>
                   <Input
@@ -674,7 +709,12 @@ const LostItemsPage = () => {
               filteredItems.map((item) => (
                 <TableRow key={item.id}>
                   <TableCell className="font-medium">{item.productName}</TableCell>
-                  <TableCell>{item.employeeName || "-"}</TableCell>
+                  <TableCell>
+                    {item.employeeName ||
+                      employees.find((e) => String(e.id) === String(item.employeeId))?.name ||
+                      (String(item.employeeId) === String(user?.id) ? lockedSellerName : "") ||
+                      "-"}
+                  </TableCell>
                   <TableCell>{item.quantity}</TableCell>
                   <TableCell className="text-destructive font-medium">
                     {item.costPrice != null ? `${(item.costPrice * item.quantity).toFixed(2)}` : "-"}

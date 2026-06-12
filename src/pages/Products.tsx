@@ -9,6 +9,7 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { translations } from "@/lib/translations";
+import { extractProductNameFromOcr } from "@/lib/ocrProductName";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -160,7 +161,8 @@ export default function Products() {
   const addNameImageRef = useRef<HTMLInputElement>(null);
   const editNameImageRef = useRef<HTMLInputElement>(null);
 
-  const applyProductNameFromOcr = (text: string, target: "add" | "edit") => {
+  const applyProductNameFromOcr = (rawText: string, target: "add" | "edit") => {
+    const text = extractProductNameFromOcr(rawText);
     if (target === "add") {
       setNewProduct((prev) => ({ ...prev, name: text }));
     } else {
@@ -176,9 +178,9 @@ export default function Products() {
       const worker = await createWorker("ara+eng");
       const { data } = await worker.recognize(imageUrl);
       await worker.terminate();
-      const text = (data.text || "").split("\n").map((l) => l.trim()).filter(Boolean).join(" ").replace(/\s{2,}/g, " ").trim();
-      if (text) {
-        applyProductNameFromOcr(text, target);
+      const raw = (data.text || "").split("\n").map((l) => l.trim()).filter(Boolean).join(" ").replace(/\s{2,}/g, " ").trim();
+      if (raw) {
+        applyProductNameFromOcr(raw, target);
       } else {
         toast.error(isRTL ? "لم يتم العثور على نص" : "No text found");
       }

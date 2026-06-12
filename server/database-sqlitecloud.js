@@ -410,6 +410,12 @@ db.get("SELECT permissions FROM roles WHERE name = 'employee'", [], (err, row) =
     'create_customers',
     'view_external_purchase',
     'create_external_purchase',
+    'create_returns',
+    'view_lost_items',
+    'create_lost_items',
+    'view_damage_warehouse',
+    'manage_damage_warehouse',
+    'view_employee_warehouses',
   ];
   let changed = false;
   required.forEach((p) => {

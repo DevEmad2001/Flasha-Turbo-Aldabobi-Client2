@@ -3674,7 +3674,7 @@ app.post('/returns', (req, res) => {
         res.json({ id: String(returnId), ...req.body });
       });
     } else {
-      insertNotification(db, 'system', 'إرجاع جديد', 'New Return', `إرجاع #${returnId} - ${employeeName}`, `Return #${returnId} - ${employeeName}`, 'medium', String(returnId), null);
+      insertNotification(db, 'system', 'إرجاع جديد', 'New Return', `إرجاع #${returnId} - ${actor.employeeName}`, `Return #${returnId} - ${actor.employeeName}`, 'medium', String(returnId), null);
       res.json({ id: String(returnId), ...req.body });
     }
   });

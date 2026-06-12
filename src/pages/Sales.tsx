@@ -1,7 +1,7 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from "react";
 import { ProductVersionsPopover, ColoredVersionsList } from "@/components/ProductVersionsPopover";
 import ErrorBoundary from "@/components/ErrorBoundary";
-import { Plus, Search, User, ShoppingCart, CreditCard, Banknote, Receipt, Wallet, Crown, Minus, Printer, Eye, Filter, AlertCircle, Check, X, Tag, Trash2, Edit, Users, ChevronDown } from "lucide-react";
+import { Plus, Search, User, ShoppingCart, CreditCard, Banknote, Receipt, Wallet, Crown, Minus, Printer, Eye, Filter, AlertCircle, Check, X, Tag, Trash2, Edit, Users, ChevronDown, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -42,6 +42,7 @@ import {
   returnedQtyByInvoiceFromReturns,
 } from "@/lib/saleReturnsAdjust";
 import { formatPaymentBreakdownDisplay, payMethodLabelAr } from "@/lib/splitPaymentDisplay";
+import { useNavigate } from "react-router-dom";
 
 /** حقول ربط فاتورة بمرتجع — قد تصل من SQL Server بأحرف مختلفة */
 function pickSaleReissueField(
@@ -106,10 +107,12 @@ export default function Sales() {
   const { user, hasPermission } = useAuth();
   const { t } = useLanguage();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const isAdmin = user?.role === 'admin' || user?.role === 'مدير النظام';
   const canCreateSales = isAdmin || hasPermission('manage_sales') || hasPermission('create_sales');
   const canEditSales = isAdmin || hasPermission('manage_sales') || hasPermission('edit_sales');
   const canDeleteSales = isAdmin || hasPermission('manage_sales') || hasPermission('delete_sales');
+  const canCreateReturns = isAdmin || hasPermission('manage_returns') || hasPermission('create_returns');
 
   // Fetch data
   const { data: apiProducts = [] } = useQuery({ 
@@ -234,25 +237,51 @@ export default function Sales() {
     [products]
   );
 
+  const customerPhoneById = useMemo(() => {
+    const map = new Map<string, string>();
+    apiCustomers.forEach((c) => map.set(String(c.id), c.phone || ""));
+    return map;
+  }, [apiCustomers]);
+
   const existingCustomers = useMemo(() => {
-    const customers = new Map<string, Customer>();
+    const normalizeName = (name: string) => String(name || "").trim().toLowerCase();
+    const byUniqueName = new Map<string, Customer>();
+
     apiCustomers.forEach((c) => {
-      customers.set(c.id, { id: c.id, name: c.name, phone: c.phone || "" });
-    });
-    const scopeSales = isAdmin ? apiSales : apiSales.filter((s) => String(s.employeeId) === String(user?.id));
-    scopeSales.forEach((s) => {
-      if (s.customerId && s.customerName && !customers.has(s.customerId)) {
-        customers.set(s.customerId, { id: s.customerId, name: s.customerName, phone: "" });
+      const name = String(c.name || "").trim();
+      if (!name) return;
+      const key = normalizeName(name);
+      if (!byUniqueName.has(key)) {
+        byUniqueName.set(key, { id: c.id, name, phone: c.phone || "" });
       }
     });
-    return Array.from(customers.values());
-  }, [apiSales, apiCustomers, isAdmin, user?.id]);
+
+    const scopeSales = isAdmin ? apiSales : apiSales.filter((s) => String(s.employeeId) === String(user?.id));
+    scopeSales.forEach((s) => {
+      const name = String(s.customerName || "").trim();
+      if (!name || name === "عميل نقدي") return;
+      const key = normalizeName(name);
+      if (byUniqueName.has(key)) return;
+
+      const cid = String(s.customerId ?? "").trim();
+      byUniqueName.set(key, {
+        id: cid && cid !== "unknown" ? cid : `legacy:${key}`,
+        name,
+        phone: customerPhoneById.get(cid) || "",
+      });
+    });
+
+    return Array.from(byUniqueName.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, "ar")
+    );
+  }, [apiSales, apiCustomers, customerPhoneById, isAdmin, user?.id]);
 
   const sales = useMemo(() => apiSales.map(sale => {
+    const customerId = sale.customerId || "unknown";
     const customer = { 
-      id: sale.customerId || "unknown", 
+      id: customerId, 
       name: sale.customerName || "عميل نقدي", 
-      phone: "" 
+      phone: customerPhoneById.get(String(customerId)) || "" 
     };
     
     // Determine payment type and price level (simplified logic or default)
@@ -304,12 +333,26 @@ export default function Sales() {
       final_total: Number(sale.final_total ?? sale.total) || 0,
       payments: Array.isArray((sale as any).payments) ? (sale as any).payments : []
     };
-  }), [apiSales, products]);
+  }), [apiSales, products, customerPhoneById]);
 
   const returnedQtyByInvoice = useMemo(() => returnedQtyByInvoiceFromReturns(apiReturns), [apiReturns]);
 
   const getReturnedQty = (invoiceId: string, productId: string) =>
     getReturnedQtyForInvoice(returnedQtyByInvoice, invoiceId, productId);
+
+  const startReturnForSale = useCallback((sale: Sale) => {
+    const customerId =
+      sale.customer?.id && sale.customer.id !== "unknown" ? sale.customer.id : "unknown";
+    navigate("/returns", {
+      state: {
+        presetReturn: {
+          returnType: "عميل" as const,
+          customerId,
+          reason: "استبدال",
+        },
+      },
+    });
+  }, [navigate]);
 
   const invoiceHasAcceptedReturn = (invoiceId: string) =>
     Array.from(returnedQtyByInvoice.get(String(invoiceId))?.values() || []).some((qty) => (Number(qty) || 0) > 0);
@@ -1657,7 +1700,7 @@ export default function Sales() {
                   <SelectContent>
                     {existingCustomers.map(c => (
                       <SelectItem key={c.id} value={c.id}>
-                        {c.name} - {c.phone}
+                        {c.name}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1789,7 +1832,7 @@ export default function Sales() {
                                   >
                                     <div className="p-2 rounded-lg border border-border bg-card hover:border-primary/50 hover:bg-primary/5 transition-all duration-200 cursor-pointer mb-1">
                                       <div className="flex items-center justify-between gap-2">
-                                        <span className="text-sm font-medium truncate flex-1">{product.name}</span>
+                                        <span className="text-sm font-medium flex-1 break-words leading-snug" title={product.name}>{product.name}</span>
                                         <span className="text-primary font-semibold text-sm shrink-0">
                                           {getProductPrice(product)} د.أ
                                         </span>
@@ -1923,7 +1966,7 @@ export default function Sales() {
                                   منتج خارجي · External purchase
                                 </Badge>
                               )}
-                              <span className="font-medium truncate">{item.productName}</span>
+                              <span className="font-medium break-words leading-snug" title={item.productName}>{item.productName}</span>
                             </div>
                             {!isExternal && <span className="text-xs text-muted-foreground">متاح: {available}</span>}
                             <div className="flex items-center gap-1">
@@ -2351,6 +2394,19 @@ export default function Sales() {
                   </div>
                 )}
                 <div className="flex gap-2">
+                  {canCreateReturns && !isReadOnly && (
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    title="إرجاع / استبدال"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startReturnForSale(sale);
+                    }}
+                  >
+                    <RotateCcw size={18} />
+                  </Button>
+                  )}
                   {canEditSales && !isReadOnly && (
                   <Button
                     variant="outline"
@@ -2418,7 +2474,7 @@ export default function Sales() {
                   className={`flex items-center justify-between text-sm gap-2 flex-wrap rounded-md px-2 py-1.5 ${extLine ? "border-s-2 border-s-amber-500/40 ps-2" : ""}`}
                 >
                   <span className="flex items-baseline gap-2 min-w-0">
-                    <span className="truncate font-medium">{item.productName}</span>
+                    <span className="font-medium break-words leading-snug" title={item.productName}>{item.productName}</span>
                     {extLine && (
                       <span className="shrink-0 text-[11px] text-amber-700 dark:text-amber-400">خارجي</span>
                     )}
@@ -2558,7 +2614,7 @@ export default function Sales() {
                           <td className={`p-3 text-sm ${extLine ? "border-s-2 border-s-amber-500/45" : ""}`}>{idx + 1}</td>
                           <td className="p-3 text-sm">
                             <div className="flex items-center gap-2">
-                              <span className="font-medium truncate min-w-0">{item.productName}</span>
+                              <span className="font-medium break-words min-w-0 leading-snug" title={item.productName}>{item.productName}</span>
                               {extLine && (
                                 <span className="text-[11px] font-normal text-amber-700 dark:text-amber-400 tabular-nums shrink-0">
                                   خارجي

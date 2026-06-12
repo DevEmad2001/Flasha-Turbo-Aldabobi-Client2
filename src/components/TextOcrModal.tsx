@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Camera, CameraOff, Upload, X, Type } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { extractProductNameFromOcr } from "@/lib/ocrProductName";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -54,7 +55,7 @@ export default function TextOcrModal({ open, onClose, onDetect }: TextOcrModalPr
       const worker = await createWorker("ara+eng");
       const { data } = await worker.recognize(imageSource);
       await worker.terminate();
-      const text = cleanOcrText(data.text || "");
+      const text = extractProductNameFromOcr(cleanOcrText(data.text || ""));
       if (!text) {
         setCameraError(t("لم يتم العثور على نص في الصورة", "No text found in the image"));
         return;

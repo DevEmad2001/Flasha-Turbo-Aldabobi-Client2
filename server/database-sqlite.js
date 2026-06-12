@@ -131,11 +131,63 @@ CREATE INDEX IF NOT EXISTS idx_sales_employee_created ON sales(employeeId, creat
 CREATE INDEX IF NOT EXISTS idx_employee_warehouses_employee ON employee_warehouses(employeeId);
 `;
 
+const EMPLOYEE_REQUIRED_PERMS = [
+  'view_dashboard',
+  'view_customers',
+  'create_customers',
+  'view_external_purchase',
+  'create_external_purchase',
+  'create_returns',
+  'view_lost_items',
+  'create_lost_items',
+  'view_damage_warehouse',
+  'manage_damage_warehouse',
+  'view_employee_warehouses',
+];
+
+function patchEmployeeRolePermissions() {
+  return new Promise((resolve) => {
+    db.get("SELECT permissions FROM roles WHERE name = 'employee'", (err, row) => {
+      if (err || !row) return resolve();
+      let perms = [];
+      try {
+        perms = JSON.parse(row.permissions || '[]');
+      } catch {
+        perms = [];
+      }
+      if (!Array.isArray(perms)) perms = [];
+      let changed = false;
+      for (const p of EMPLOYEE_REQUIRED_PERMS) {
+        if (!perms.includes(p)) {
+          perms.push(p);
+          changed = true;
+        }
+      }
+      if (!changed) return resolve();
+      db.run(
+        "UPDATE roles SET permissions = ? WHERE name = 'employee'",
+        [JSON.stringify(perms)],
+        () => resolve()
+      );
+    });
+  });
+}
+
 const ready = new Promise((resolve, reject) => {
   db.exec(schema, (err) => {
     if (err) return reject(err);
-    console.log(`[database] Local SQLite ready: ${databasePath}`);
-    resolve();
+    db.run(
+      "INSERT OR IGNORE INTO roles (name, permissions) VALUES ('employee', ?)",
+      [JSON.stringify(EMPLOYEE_REQUIRED_PERMS)],
+      () => {
+        patchEmployeeRolePermissions()
+          .then(() => {
+            console.log(`[database] Local SQLite ready: ${databasePath}`);
+            resolve();
+          })
+          .catch(reject);
+      }
+    );
   });
 });
 
