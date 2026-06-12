@@ -441,7 +441,7 @@ export default function Returns() {
 
   // Removed local state for returns
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterStatus, setFilterStatus] = useState<string>("pending");
+  const [filterStatus, setFilterStatus] = useState<string>("all");
   const [processingReturnId, setProcessingReturnId] = useState<string | null>(null);
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [selectedReturn, setSelectedReturn] = useState<Return | null>(null);
