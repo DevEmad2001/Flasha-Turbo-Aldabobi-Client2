@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, PackageX, Search, Calendar, Download, Plus, X } from "lucide-react";
 import PageWrapper from "@/components/PageWrapper";
@@ -29,8 +29,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { getDamageRecords, createDamageFromProduct, createDamageFromEmployeeStock, type DamageRecord } from "@/api/damageRecords";
-import { getProducts, type Product } from "@/api/products";
-import { getEmployeeWarehouses } from "@/api/employeeWarehouses";
+import { getProducts } from "@/api/products";
+import { getEmployees } from "@/api/employees";
+import { getSellerAvailableProducts } from "@/api/lostItems";
+import { pickEmployeeDisplayName } from "@/lib/employeeDisplayName";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { SearchableSelect } from "@/components/SearchableSelect";
@@ -74,10 +76,16 @@ export default function DamageWarehouse() {
 
   // Manual damage modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [damageSource, setDamageSource] = useState<"employee" | "main">("employee");
+  const [formSellerId, setFormSellerId] = useState("");
   const [formProductId, setFormProductId] = useState("");
   const [formQuantity, setFormQuantity] = useState("");
   const [formReason, setFormReason] = useState("");
   const [formNotes, setFormNotes] = useState("");
+
+  useEffect(() => {
+    if (user?.id) setFormSellerId(String(user.id));
+  }, [user?.id]);
 
   const exportToExcel = async () => {
     setExporting(true);
@@ -108,63 +116,64 @@ export default function DamageWarehouse() {
   const { data: products = [] } = useQuery({
     queryKey: ["products"],
     queryFn: getProducts,
+  });
+
+  const { data: employees = [] } = useQuery({
+    queryKey: ["employees"],
+    queryFn: getEmployees,
     enabled: isAdmin,
   });
 
-  const { data: employeeWarehouses = [] } = useQuery({
-    queryKey: ["employeeWarehouses", "damage", user?.id],
-    queryFn: () => getEmployeeWarehouses(user?.id),
-    enabled: !isAdmin && !!user?.id,
+  const effectiveSellerId = isAdmin ? formSellerId : String(user?.id || "");
+
+  const { data: sellerProducts = [] } = useQuery({
+    queryKey: ["seller-available-products", "damage", effectiveSellerId],
+    queryFn: () => getSellerAvailableProducts(effectiveSellerId),
+    enabled: damageSource === "employee" && !!effectiveSellerId,
   });
 
-  const employeeDamageProducts = useMemo((): DamageProductOption[] => {
-    if (isAdmin) return [];
-    const warehouse =
-      employeeWarehouses.find((w: { id?: string; employeeId?: string }) => String(w.id ?? w.employeeId) === String(user?.id)) ||
-      employeeWarehouses[0];
-    if (!warehouse?.products?.length) return [];
-    const map = new Map<string, DamageProductOption>();
-    for (const p of warehouse.products) {
-      const rawPid = String(p.productId ?? p.id ?? "");
-      if (!rawPid) continue;
-      const isWithdrawn = p.status === "withdrawn" || p.status == null || p.status === "";
-      const isExternal = p.status === "external";
-      if (!isWithdrawn && !isExternal) continue;
-      const qty = Number(p.quantity) || 0;
-      if (qty <= 0) continue;
-      const key = rawPid;
-      const existing = map.get(key);
-      const name = p.nameAr || p.nameEn || p.name || p.productName || key;
-      if (existing) {
-        existing.stock += qty;
-      } else {
-        map.set(key, { id: key, name, stock: qty });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, "ar"));
-  }, [employeeWarehouses, isAdmin, user?.id]);
+  const sellerDisplayName = useMemo(() => {
+    if (!effectiveSellerId) return "";
+    const emp = employees.find((e) => String(e.id) === effectiveSellerId);
+    if (emp) return pickEmployeeDisplayName(emp.name, emp.username);
+    if (!isAdmin && user) return pickEmployeeDisplayName(user.name, user.username);
+    return "";
+  }, [effectiveSellerId, employees, isAdmin, user]);
 
   const damageProductOptions = useMemo((): DamageProductOption[] => {
-    if (isAdmin) {
-      return products.map((p) => ({
-        id: String(p.id),
-        name: p.name,
-        stock: Number(p.stock) || 0,
-      }));
+    if (damageSource === "main" && isAdmin) {
+      return products
+        .map((p) => ({
+          id: String(p.id),
+          name: p.name,
+          stock: Number(p.stock) || 0,
+        }))
+        .filter((p) => p.stock > 0)
+        .sort((a, b) => a.name.localeCompare(b.name, "ar"));
     }
-    return employeeDamageProducts;
-  }, [isAdmin, products, employeeDamageProducts]);
+    return sellerProducts
+      .map((p) => ({
+        id: String(p.id),
+        name: p.name || String(p.id),
+        stock: Number(p.availableStock) || 0,
+      }))
+      .filter((p) => p.stock > 0)
+      .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+  }, [damageSource, isAdmin, products, sellerProducts]);
 
   const createMutation = useMutation({
     mutationFn: async (payload: { productId: string; quantity: number; reason: string; notes?: string }) => {
-      if (isAdmin) {
+      if (damageSource === "main" && isAdmin) {
         return createDamageFromProduct(payload);
       }
+      const sellerId = isAdmin ? formSellerId : String(user?.id || "");
+      if (!sellerId) throw new Error(isRTL ? "يرجى اختيار البائع" : "Please select a seller");
+      const actorName = pickEmployeeDisplayName(user?.name, user?.username);
       return createDamageFromEmployeeStock({
         ...payload,
-        employeeId: String(user?.id),
-        employeeName: user?.name || user?.username,
-        createdBy: user?.name || user?.username,
+        employeeId: sellerId,
+        employeeName: sellerDisplayName || actorName,
+        createdBy: actorName,
       });
     },
     onSuccess: () => {
@@ -182,10 +191,24 @@ export default function DamageWarehouse() {
   });
 
   const resetForm = () => {
+    setDamageSource("employee");
+    if (user?.id) setFormSellerId(String(user.id));
     setFormProductId("");
     setFormQuantity("");
     setFormReason("");
     setFormNotes("");
+  };
+
+  const handleSellerChange = (sellerId: string) => {
+    setFormSellerId(sellerId);
+    setFormProductId("");
+    setFormQuantity("");
+  };
+
+  const handleDamageSourceChange = (source: "employee" | "main") => {
+    setDamageSource(source);
+    setFormProductId("");
+    setFormQuantity("");
   };
 
   const filteredProducts = damageProductOptions;
@@ -202,11 +225,19 @@ export default function DamageWarehouse() {
       toast.error(isRTL ? "يرجى إدخال كمية صالحة" : "Please enter a valid quantity");
       return;
     }
+    if (!effectiveSellerId && damageSource === "employee") {
+      toast.error(isRTL ? "يرجى اختيار البائع" : "Please select a seller");
+      return;
+    }
     if (selectedProduct && qty > selectedProduct.stock) {
+      const stockLabel =
+        damageSource === "main"
+          ? isRTL ? "المخزون الرئيسي" : "main stock"
+          : isRTL ? "مستودع البائع" : "seller warehouse";
       toast.error(
         isRTL
-          ? `الكمية أكبر من المتوفر في ${isAdmin ? "المخزون الرئيسي" : "مستودعك"} (${selectedProduct.stock})`
-          : `Quantity exceeds available stock (${selectedProduct.stock})`
+          ? `الكمية أكبر من المتوفر في ${stockLabel} (${selectedProduct.stock})`
+          : `Quantity exceeds available stock in ${stockLabel} (${selectedProduct.stock})`
       );
       return;
     }
@@ -337,15 +368,65 @@ export default function DamageWarehouse() {
             <DialogTitle>{isRTL ? "إضافة مادة تالفة يدوي" : "Add Defective Item Manually"}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 mt-2">
+            {isAdmin && (
+              <div>
+                <Label>{isRTL ? "مصدر الإتلاف" : "Damage source"}</Label>
+                <Select
+                  value={damageSource}
+                  onValueChange={(v) => handleDamageSourceChange(v as "employee" | "main")}
+                >
+                  <SelectTrigger className="mt-1">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="employee">
+                      {isRTL ? "مستودع البائع" : "Seller warehouse"}
+                    </SelectItem>
+                    <SelectItem value="main">
+                      {isRTL ? "المخزون الرئيسي" : "Main stock"}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {(damageSource === "employee" || !isAdmin) && (
+              <div>
+                <Label>{isRTL ? "البائع" : "Seller"}</Label>
+                {isAdmin ? (
+                  <Select value={formSellerId} onValueChange={handleSellerChange}>
+                    <SelectTrigger className="mt-1" dir={isRTL ? "rtl" : "ltr"}>
+                      <SelectValue placeholder={isRTL ? "اختر البائع..." : "Select seller..."} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {employees.map((emp) => (
+                        <SelectItem key={emp.id} value={String(emp.id)}>
+                          {pickEmployeeDisplayName(emp.name, emp.username)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <Input
+                    className="mt-1 bg-muted"
+                    value={sellerDisplayName}
+                    readOnly
+                    disabled
+                    dir="auto"
+                  />
+                )}
+              </div>
+            )}
+
             <div>
               <Label>
                 {isRTL
-                  ? isAdmin
+                  ? damageSource === "main"
                     ? "المنتج (المخزون الرئيسي)"
-                    : "المنتج (مستودعي)"
-                  : isAdmin
+                    : "المنتج (مستودع البائع)"
+                  : damageSource === "main"
                     ? "Product (main stock)"
-                    : "Product (my warehouse)"}
+                    : "Product (seller warehouse)"}
               </Label>
               <SearchableSelect
                 className="mt-1"
@@ -355,21 +436,27 @@ export default function DamageWarehouse() {
                 placeholder={isRTL ? "اختر المنتج..." : "Select product..."}
                 searchPlaceholder={isRTL ? "ابحث عن منتج..." : "Search product..."}
                 emptyText={isRTL ? "لا توجد نتائج" : "No results"}
+                disabled={damageSource === "employee" && !effectiveSellerId}
                 options={filteredProducts.map((p) => ({
                   value: p.id,
                   label: p.name,
                   hint: isRTL ? `متاح: ${p.stock}` : `avail: ${p.stock}`,
                 }))}
               />
+              {damageSource === "employee" && !effectiveSellerId && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  {isRTL ? "اختر البائع أولاً" : "Select a seller first"}
+                </p>
+              )}
               {selectedProduct && (
                 <p className="text-xs text-muted-foreground mt-1">
                   {isRTL
-                    ? isAdmin
+                    ? damageSource === "main"
                       ? "المتوفر في المخزون الرئيسي"
-                      : "المتوفر في مستودعك"
-                    : isAdmin
+                      : "المتوفر في مستودع البائع"
+                    : damageSource === "main"
                       ? "Main stock available"
-                      : "Your warehouse available"}
+                      : "Seller warehouse available"}
                   : {selectedProduct.stock || 0}
                 </p>
               )}

@@ -340,6 +340,12 @@ export default function Sales() {
   const getReturnedQty = (invoiceId: string, productId: string) =>
     getReturnedQtyForInvoice(returnedQtyByInvoice, invoiceId, productId);
 
+  const canReturnSale = useCallback(
+    (sale: Sale) =>
+      canCreateReturns || String(sale.employeeId) === String(user?.id ?? ""),
+    [canCreateReturns, user?.id]
+  );
+
   const startReturnForSale = useCallback((sale: Sale) => {
     const customerId =
       sale.customer?.id && sale.customer.id !== "unknown" ? sale.customer.id : "unknown";
@@ -349,6 +355,7 @@ export default function Sales() {
           returnType: "عميل" as const,
           customerId,
           reason: "استبدال",
+          saleId: String(sale.id),
         },
       },
     });
@@ -2394,17 +2401,19 @@ export default function Sales() {
                   </div>
                 )}
                 <div className="flex gap-2">
-                  {canCreateReturns && !isReadOnly && (
+                  {canReturnSale(sale) && !isReadOnly && (
                   <Button
                     variant="outline"
-                    size="icon"
+                    size="sm"
+                    className="gap-1.5 shrink-0"
                     title="إرجاع / استبدال"
                     onClick={(e) => {
                       e.stopPropagation();
                       startReturnForSale(sale);
                     }}
                   >
-                    <RotateCcw size={18} />
+                    <RotateCcw size={16} />
+                    استبدال
                   </Button>
                   )}
                   {canEditSales && !isReadOnly && (

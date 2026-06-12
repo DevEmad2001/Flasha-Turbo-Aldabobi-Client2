@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { ProductVersionsPopover, ColoredVersionsList } from "@/components/ProductVersionsPopover";
 import { Plus, Search, RotateCcw, User, Package, AlertCircle, CheckCircle, XCircle, Trash2, Eye, X, Tag, ChevronDown, PackageX } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -299,14 +299,28 @@ export default function Returns() {
     }).filter(p => p.stock > 0);
   }, [products, returnType, user?.id, pendingWarehouseReturnQty]);
 
+  const presetSaleAppliedRef = useRef<string | null>(null);
+  const pendingPresetSaleRef = useRef<{ saleId?: string; customerId?: string } | null>(null);
+
   useEffect(() => {
-    const preset = (location.state as { presetReturn?: { returnType?: "مستودعي" | "عميل"; customerId?: string; reason?: string } })?.presetReturn;
+    const preset = (location.state as {
+      presetReturn?: {
+        returnType?: "مستودعي" | "عميل";
+        customerId?: string;
+        reason?: string;
+        saleId?: string;
+      };
+    })?.presetReturn;
     if (!preset?.returnType) return;
     setReturnType(preset.returnType);
     setStep(2);
     setIsAddDialogOpen(true);
     if (preset.customerId) setSelectedCustomerId(preset.customerId);
     if (preset.reason) setReason(preset.reason);
+    presetSaleAppliedRef.current = null;
+    pendingPresetSaleRef.current = preset.saleId
+      ? { saleId: String(preset.saleId), customerId: preset.customerId }
+      : null;
     window.history.replaceState({}, document.title);
   }, [location.state]);
 
@@ -385,6 +399,45 @@ export default function Returns() {
     });
     return map;
   }, [returns]);
+
+  useEffect(() => {
+    const pending = pendingPresetSaleRef.current;
+    const saleId = pending?.saleId ? String(pending.saleId) : "";
+    if (!saleId || returnType !== "عميل" || presetSaleAppliedRef.current === saleId) return;
+
+    const sale = activeSales.find((s: { id: string }) => String(s.id) === saleId);
+    if (!sale) return;
+
+    const customerId =
+      pending?.customerId ||
+      (String(sale.customerId ?? "").trim() || POS_CASH_CUSTOMER_ID);
+    setSelectedCustomerId(customerId);
+
+    const initialProducts: ReturnProduct[] = [];
+    for (const p of sale.products || []) {
+      const cid = customerId;
+      const key = `${cid}-${String(p.productId)}-${saleId}`;
+      const returnedQty = returnedQuantitiesMap.get(key) || 0;
+      const remainingQty = Math.max(0, (Number(p.quantity) || 0) - returnedQty);
+      if (remainingQty <= 0) continue;
+      initialProducts.push({
+        productId: String(p.productId),
+        productName: p.productName,
+        quantity: 1,
+        invoiceId: saleId,
+        saleDate: String(sale.createdAt || "").split("T")[0],
+        soldQuantity: remainingQty,
+        employeeId: sale.employeeId,
+        employeeName: sale.employeeName,
+      });
+    }
+
+    if (initialProducts.length > 0) {
+      setSelectedProducts(initialProducts);
+      presetSaleAppliedRef.current = saleId;
+      pendingPresetSaleRef.current = null;
+    }
+  }, [activeSales, returnType, returnedQuantitiesMap]);
 
   // Removed local state for returns
   const [searchQuery, setSearchQuery] = useState("");

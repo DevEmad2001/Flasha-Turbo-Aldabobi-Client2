@@ -79,7 +79,7 @@ export function SearchableSelect({
               {options.map((option) => (
                 <CommandItem
                   key={option.value}
-                  value={`${option.label} ${option.hint || ""}`}
+                  value={option.label}
                   onSelect={() => {
                     onValueChange(option.value);
                     setOpen(false);

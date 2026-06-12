@@ -46,6 +46,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
 import { SearchableSelect } from "@/components/SearchableSelect";
+import { pickEmployeeDisplayName } from "@/lib/employeeDisplayName";
 
 const LostItemsPage = () => {
   const { t, isRTL } = useLanguage();
@@ -221,7 +222,7 @@ const LostItemsPage = () => {
   const lockedSellerName = useMemo(() => {
     if (!user?.id) return "";
     const emp = employees.find((e) => String(e.id) === String(user.id));
-    return emp?.name || user.name || user.username || "";
+    return pickEmployeeDisplayName(emp?.name, user.name, user.username);
   }, [employees, user]);
 
   const productSelectOptions = useMemo(
