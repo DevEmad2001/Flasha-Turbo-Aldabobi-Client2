@@ -125,8 +125,8 @@ function runSeed(app, db, isPostgres, isSqlServer) {
         [name, username, username, phone, role, salary, daysAgo(90), 'active']);
     });
 
-    // 6. Employee Warehouses (assign first 15 products to each employee)
-    for (let eid = 2; eid <= 8; eid++) {
+    // 6. Employee Warehouses (assign first 15 products to each employee incl. admin for exchange tests)
+    for (let eid = 1; eid <= 8; eid++) {
       for (let pid = 1; pid <= 15; pid++) {
         const qty = Math.floor(Math.random() * 15) + 3;
         const cost = 5 + Math.random() * 30;

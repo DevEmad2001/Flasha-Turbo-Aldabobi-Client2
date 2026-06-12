@@ -122,6 +122,16 @@ function requiredPermissions(req) {
   if (/^\/categories/.test(path)) {
     return byMethod(['view_categories', 'view_products'], 'create_categories', 'edit_categories', 'delete_categories', 'manage_products');
   }
+  if (/^\/sales\/[^/]+\/exchange/.test(path)) {
+    if (read) return ['view_sales', 'view_damage_warehouse'];
+    return [
+      'manage_damage_warehouse',
+      'create_returns',
+      'manage_returns',
+      'manage_sales',
+      'create_sales',
+    ];
+  }
   if (/^\/sales/.test(path)) {
     if (read && (/daily-summary/.test(path) || /\/daily$/.test(path))) {
       return ['view_daily_sales_summary', 'view_sales'];

@@ -26,9 +26,10 @@ if (dialect === 'sqlite') {
   ready = m.ready;
 } else {
   console.log('[database] Using SQLite Cloud driver (SQLITECLOUD_CONNECTION_STRING or sqlitecloud / *.sqlite.cloud DATABASE_URL).');
-  module.exports = require('./database-sqlitecloud');
+  const cloudDb = require('./database-sqlitecloud');
+  module.exports = cloudDb;
   requestContextMiddleware = (req, res, next) => next();
-  ready = Promise.resolve();
+  ready = cloudDb.ready || Promise.resolve();
 }
 
 module.exports.requestContextMiddleware = requestContextMiddleware;

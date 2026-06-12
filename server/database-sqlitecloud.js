@@ -24,9 +24,56 @@ db = new Database(sqliteCloudConnectionString);
 
 console.log('=== Connected to SQLiteCloud ===');
 
-db.serialize = (callback) => {
-  if (callback) callback();
-};
+// Serialize DB ops — native driver has no sqlite3-style queue; required for transactions.
+(function installSerializedDbOps(driver) {
+  let queue = Promise.resolve();
+
+  const wrap = (method) => {
+    const native = driver[method].bind(driver);
+    driver[method] = function wrapped(sql, params, callback) {
+      if (typeof params === 'function') {
+        callback = params;
+        params = [];
+      }
+      if (!callback) callback = () => {};
+      queue = queue.then(
+        () =>
+          new Promise((resolve) => {
+            native(sql, params, function onDone(err, extra) {
+              // SQLite Cloud: (null, row|rowset|context); sqlite3: (err) with this.changes on run
+              const ctx =
+                method === 'run' && extra && typeof extra === 'object'
+                  ? extra
+                  : this && typeof this === 'object'
+                    ? this
+                    : {};
+              if (method === 'get' || method === 'all') {
+                callback.call(ctx, err, extra);
+              } else {
+                callback.call(ctx, err);
+              }
+              resolve();
+            });
+          })
+      );
+    };
+  };
+
+  wrap('run');
+  wrap('get');
+  wrap('all');
+
+  driver.serialize = (callback) => {
+    if (!callback) return;
+    queue = queue.then(
+      () =>
+        new Promise((resolve) => {
+          callback();
+          resolve();
+        })
+    );
+  };
+})(db);
 
 db.run(`CREATE TABLE IF NOT EXISTS categories (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -371,19 +418,35 @@ const sqliteColumnMigrations = [
   ['sales', 'final_total REAL DEFAULT 0'],
   ['sale_payments', 'payMethod TEXT'],
   ['lost_items', 'status TEXT DEFAULT \'missing\''],
+  ['lost_items', 'employeeId TEXT'],
+  ['lost_items', 'employeeName TEXT'],
+  ['lost_items', 'costPrice REAL'],
+  ['lost_items', 'salePrice REAL'],
 ];
 
+let resolveSchemaReady;
+db.ready = new Promise((resolve) => {
+  resolveSchemaReady = resolve;
+});
+
 function runSqliteColumnMigrations(migrations, index = 0) {
-  if (index >= migrations.length) return;
+  if (index >= migrations.length) {
+    if (resolveSchemaReady) resolveSchemaReady();
+    return;
+  }
   const [table, col] = migrations[index];
   const columnName = String(col || '').trim().split(/\s+/)[0];
   db.all(`PRAGMA table_info(${table})`, [], (checkErr, rows) => {
     const exists = !checkErr && Array.isArray(rows)
-      && rows.some((r) => String(r?.name || '').toLowerCase() === columnName.toLowerCase());
+      && rows.some((r) => {
+        const n = String(r?.name ?? r?.column_name ?? '').toLowerCase();
+        return n === columnName.toLowerCase();
+      });
     if (exists) return runSqliteColumnMigrations(migrations, index + 1);
     db.run(`ALTER TABLE ${table} ADD COLUMN ${col}`, [], (err) => {
-      if (err && !/duplicate column|already exists/i.test(String(err.message))) {
-        console.log(`[SQLiteCloud schema] ALTER ${table} ADD ${col}:`, err.message);
+      const msg = String(err?.message || '');
+      if (err && !/duplicate column|already exists/i.test(msg)) {
+        console.log(`[SQLiteCloud schema] ALTER ${table} ADD ${col}:`, msg);
       }
       runSqliteColumnMigrations(migrations, index + 1);
     });
@@ -515,21 +578,20 @@ db.serialize(() => {
 })();
 
 db.serialize(() => {
-  // Seed admin role if not exists
-  db.get("SELECT * FROM roles WHERE name = 'admin'", (err, row) => {
-    if (!row) {
-      db.run("INSERT INTO roles (name, permissions) VALUES ('admin', '[]')");
-      console.log('Admin role seeded');
+  db.run(
+    "INSERT OR IGNORE INTO roles (name, permissions) VALUES ('admin', '[\"all\"]')",
+    [],
+    function (err) {
+      if (!err && this.changes > 0) console.log('Admin role seeded');
     }
-  });
-  
-  // Seed admin employee if not exists
-  db.get("SELECT * FROM employees WHERE username = 'admin'", (err, row) => {
-    if (!row) {
-      db.run("INSERT INTO employees (name, username, password, phone, role, salary, startDate, status) VALUES ('مدير النظام', 'admin', 'admin', '', 'admin', 0, '', 'active')");
-      console.log('Admin employee seeded');
+  );
+  db.run(
+    "INSERT OR IGNORE INTO employees (name, username, password, phone, role, salary, startDate, status) VALUES ('مدير النظام', 'admin', 'admin', '', 'admin', 0, '', 'active')",
+    [],
+    function (err) {
+      if (!err && this.changes > 0) console.log('Admin employee seeded');
     }
-  });
+  );
 });
 
 let sqlServerPool = null;

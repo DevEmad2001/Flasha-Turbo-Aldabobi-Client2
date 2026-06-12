@@ -131,6 +131,59 @@ export const getDailySalesSummary = async (date?: string): Promise<DailySalesSum
   return response.json();
 };
 
+export type SaleExchangeLine = {
+  productId: string;
+  productName: string;
+  soldQuantity: number;
+  exchangedQuantity: number;
+  remainingExchangeable: number;
+  availableStock: number;
+};
+
+export type SaleExchangeEligibility = {
+  saleId: string;
+  items: SaleExchangeLine[];
+};
+
+export const getSaleExchangeEligibility = async (saleId: string): Promise<SaleExchangeEligibility> => {
+  const response = await fetch(`${API_BASE_URL}/sales/${encodeURIComponent(saleId)}/exchange-eligibility`);
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error((body as { error?: string }).error || 'Failed to load exchange eligibility');
+  }
+  return response.json();
+};
+
+export const createSaleExchange = async (
+  saleId: string,
+  body: {
+    reason: string;
+    notes?: string;
+    items: Array<{ productId: string; productName?: string; quantity: number }>;
+  }
+): Promise<{ saleId: string; reason: string; records: Array<{ id: string; productId: string; productName?: string; quantity: number }> }> => {
+  const response = await fetch(`${API_BASE_URL}/sales/${encodeURIComponent(saleId)}/exchange`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const serverError = (body as { error?: string }).error;
+    if (typeof serverError === 'string' && serverError.trim()) {
+      throw new Error(serverError);
+    }
+    if (response.status === 404) {
+      throw new Error('مسار الاستبدال غير متوفر على الخادم — يرجى تحديث النظام (API)');
+    }
+    if (response.status === 403) {
+      throw new Error('غير مسموح — لا يمكنك استبدال فاتورة موظف آخر');
+    }
+    throw new Error(`فشل تنفيذ الاستبدال (${response.status})`);
+  }
+  return response.json();
+};
+
 // GET /sales/employee/:id - مبيعات موظف
 export const getEmployeeSales = async (employeeId: string): Promise<Sale[]> => {
   const response = await fetch(`${API_BASE_URL}/sales/employee/${employeeId}`);

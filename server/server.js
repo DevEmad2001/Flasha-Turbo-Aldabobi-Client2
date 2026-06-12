@@ -21,6 +21,10 @@ const SQL_SELECT_TOP_ONE = isSqlServer ? 'TOP 1 ' : '';
 const SQL_LIMIT_ONE = isSqlServer ? '' : 'LIMIT 1';
 const SQL_FIRST_ROW_ORDER = isSqlServer ? 'si0.id' : 'si0.rowid';
 
+/** مقارنة معرّفات نصية متوافقة مع SQLite و SQL Server */
+const sqlTextEq = (column, param = '?') =>
+  `TRIM(CAST(${column} AS ${SQL_CAST_TEXT})) = TRIM(CAST(${param} AS ${SQL_CAST_TEXT}))`;
+
 const app = express();
 app.use(db.requestContextMiddleware);
 const PORT = process.env.PORT || 3001;
@@ -405,6 +409,30 @@ function isAdminEmployeeRole(role) {
   return /^admin$/i.test(r) || r === 'مدير النظام';
 }
 
+/** استبدال من المخزون الرئيسي: أدمن أو صلاحية all */
+function isExchangeMainStockActor(actor) {
+  if (isAdminEmployeeRole(actor?.role)) return true;
+  const perms = Array.isArray(actor?.permissions) ? actor.permissions : [];
+  return perms.includes('all');
+}
+
+/** يتحقق من نجاح UPDATE/DELETE عند غياب this.changes (SQLite Cloud) */
+const dbRunExpectRowChanges = (sql, params, failMessage, cb) => {
+  db.run(sql, params, function runCb(err) {
+    if (err) return cb(err);
+    const reported = this?.changes;
+    if (typeof reported === 'number') {
+      if (reported > 0) return cb(null);
+      return cb(new Error(failMessage));
+    }
+    db.get('SELECT changes() AS c', [], (e2, row) => {
+      if (e2) return cb(e2);
+      if (Number(row?.c) > 0) return cb(null);
+      cb(new Error(failMessage));
+    });
+  });
+};
+
 function authPermissions(req) {
   return Array.isArray(req.auth?.permissions) ? req.auth.permissions : [];
 }
@@ -441,7 +469,7 @@ function enforceEmployeeOwner(req, res, rowEmployeeId, managePermission) {
   const mine = String(req.auth?.id || '').trim();
   const theirs = String(rowEmployeeId || '').trim();
   if (!mine || mine !== theirs) {
-    res.status(403).json({ error: 'Forbidden' });
+    res.status(403).json({ error: 'لا يمكنك تنفيذ هذه العملية على فاتورة موظف آخر' });
     return false;
   }
   return true;
@@ -486,7 +514,7 @@ app.put('/app-settings', (req, res) => {
 app.post('/login', (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) return res.status(400).json({ error: 'Username and password required' });
-  db.get('SELECT * FROM employees WHERE username = ?', [username], (err, row) => {
+  db.get(`SELECT * FROM employees WHERE LOWER(TRIM(username)) = LOWER(TRIM(?))`, [username], (err, row) => {
     if (err) return res.status(500).json({ error: err.message });
     const passwordResult = row ? verifyPassword(password, row.password) : { valid: false };
     if (!row || !passwordResult.valid) return res.status(401).json({ error: 'Invalid credentials' });
@@ -1188,6 +1216,32 @@ app.get('/sales/employee/:id', (req, res) => {
     hydrateSalesRows(sales, (hydrateErr, results) => {
       if (hydrateErr) return res.status(500).json({ error: hydrateErr.message });
       res.json(results);
+    });
+  });
+});
+
+app.get('/sales/:id/exchange-eligibility', (req, res) => {
+  const saleId = req.params.id;
+  db.get(`SELECT employeeId FROM sales WHERE ${sqlTextEq('id')}`, [saleId], (err, sale) => {
+    if (err) return res.status(400).json({ error: err.message });
+    if (!sale) return res.status(404).json({ error: 'الفاتورة غير موجودة' });
+    if (!enforceEmployeeOwner(req, res, sale.employeeId, 'manage_sales')) return;
+    buildSaleExchangeEligibility(saleId, req.auth, (buildErr, payload) => {
+      if (buildErr) return res.status(400).json({ error: buildErr.message });
+      res.json(payload);
+    });
+  });
+});
+
+app.post('/sales/:id/exchange', (req, res) => {
+  const saleId = req.params.id;
+  db.get(`SELECT employeeId FROM sales WHERE ${sqlTextEq('id')}`, [saleId], (err, sale) => {
+    if (err) return res.status(400).json({ error: err.message });
+    if (!sale) return res.status(404).json({ error: 'الفاتورة غير موجودة' });
+    if (!enforceEmployeeOwner(req, res, sale.employeeId, 'manage_sales')) return;
+    processSaleExchange(saleId, req.body, req.auth, (procErr, result) => {
+      if (procErr) return res.status(400).json({ error: procErr.message });
+      res.json(result);
     });
   });
 });
@@ -2053,19 +2107,14 @@ const applyEmployeeWarehouseDelta = (employeeId, productId, delta, cb) => {
   if (d < 0) {
     const need = Math.abs(d);
     const decSql = `UPDATE employee_warehouses SET quantity = quantity + ?
-      WHERE CAST(employeeId AS TEXT) = CAST(? AS TEXT) AND CAST(productId AS TEXT) = CAST(? AS TEXT)
+      WHERE ${sqlTextEq('employeeId')} AND ${sqlTextEq('productId')}
       AND COALESCE(quantity, 0) >= ?`;
-    return db.run(decSql, [d, String(employeeId), String(productId), need], function (err) {
-      if (err) return cb(err);
-      if (!this.changes) {
-        return cb(
-          new Error(
-            `تعذر خصم المنتج ${String(productId)} من مخزون الموظف: لا يوجد سجل مطابق أو الرصيد غير كافٍ (تأكد من المزامنة بعد تعديل الفاتورة).`
-          )
-        );
-      }
-      cb(null);
-    });
+    return dbRunExpectRowChanges(
+      decSql,
+      [d, String(employeeId), String(productId), need],
+      `تعذر خصم المنتج ${String(productId)} من مخزون الموظف: لا يوجد سجل مطابق أو الرصيد غير كافٍ (تأكد من المزامنة بعد تعديل الفاتورة).`,
+      cb
+    );
   }
   return upsertEmployeeWarehouseFromProduct(employeeId, productId, d, cb);
 };
@@ -2076,14 +2125,8 @@ const applyMainWarehouseProductSaleDelta = (productId, saleQty, cb) => {
   if (q === 0) return cb(null);
   const id = String(productId || '').trim();
   if (!id) return cb(new Error('معرّف منتج غير صالح'));
-  const sql = `UPDATE products SET stock = COALESCE(stock, 0) - ? WHERE CAST(id AS TEXT) = CAST(? AS TEXT) AND COALESCE(stock, 0) >= ?`;
-  db.run(sql, [q, id, q], function (err) {
-    if (err) return cb(err);
-    if (!this.changes || this.changes === 0) {
-      return cb(new Error(`رصيد المخزون العام غير كافٍ للمنتج ${id}`));
-    }
-    cb(null);
-  });
+  const sql = `UPDATE products SET stock = COALESCE(stock, 0) - ? WHERE ${sqlTextEq('id')} AND COALESCE(stock, 0) >= ?`;
+  dbRunExpectRowChanges(sql, [q, id, q], `رصيد المخزون العام غير كافٍ للمنتج ${id}`, cb);
 };
 
 const restoreMainWarehouseProductStock = (productId, qty, cb) => {
@@ -2102,6 +2145,291 @@ const MOVEMENT_DAMAGE = 'Damage';
 const DAMAGE_SOURCE_PRODUCT = 'Product';
 const DAMAGE_SOURCE_RETURN = 'Return';
 const DAMAGE_SOURCE_EMPLOYEE = 'EmployeeWarehouse';
+const DAMAGE_SOURCE_SALE = 'Sale';
+
+const exchangedQtyBySale = (saleId, cb) => {
+  db.all(
+    `SELECT CAST(productId AS ${SQL_CAST_TEXT}) as productId, SUM(COALESCE(quantity, 0)) as qty
+     FROM damage_records
+     WHERE sourceType = ? AND ${sqlTextEq('sourceId')}
+     GROUP BY CAST(productId AS ${SQL_CAST_TEXT})`,
+    [DAMAGE_SOURCE_SALE, String(saleId)],
+    (err, rows) => {
+      if (err) return cb(err);
+      const map = new Map();
+      (rows || []).forEach((r) => {
+        map.set(String(r.productId).trim(), Number(r.qty) || 0);
+      });
+      cb(null, map);
+    }
+  );
+};
+
+const readMainProductStock = (productId, cb) => {
+  db.get(
+    `SELECT id, name, COALESCE(stock, 0) as stock, COALESCE(cost, 0) as cost FROM products WHERE ${sqlTextEq('id')}`,
+    [String(productId).trim()],
+    (err, row) => cb(err, row)
+  );
+};
+
+const readEmployeeWarehouseQty = (employeeId, productId, cb) => {
+  db.get(
+    `SELECT COALESCE(quantity, 0) as quantity FROM employee_warehouses
+     WHERE ${sqlTextEq('employeeId')} AND ${sqlTextEq('productId')}`,
+    [String(employeeId).trim(), String(productId).trim()],
+    (err, row) => cb(err, Number(row?.quantity) || 0)
+  );
+};
+
+const processSaleExchangeItem = (ctx, cb) => {
+  const {
+    saleId,
+    item,
+    reason,
+    notes,
+    actorIsAdmin,
+    actorId,
+    actorName,
+    sellerId,
+  } = ctx;
+  const pid = String(item.productId || '').trim();
+  const qty = Math.abs(Number(item.quantity) || 0);
+  const isExt = pid.toLowerCase().startsWith('ext:');
+
+  const finishDamage = (productName, unitPrice, dedErr) => {
+    if (dedErr) return cb(dedErr);
+    const ts = damageNowIso();
+    recordDamageAuditTrail(
+      {
+        productId: pid,
+        productName: item.productName || productName || pid,
+        quantity: qty,
+        unitPrice: Number(unitPrice) || 0,
+        reason,
+        sourceType: DAMAGE_SOURCE_SALE,
+        sourceId: String(saleId),
+        createdBy: actorName,
+        notes: notes || `استبدال;فاتورة=${saleId}`,
+        employeeId: actorIsAdmin ? null : actorId,
+        employeeName: actorIsAdmin ? null : actorName,
+        createdAt: ts,
+      },
+      (recErr, damageId) => {
+        if (recErr) return cb(recErr);
+        cb(null, {
+          id: damageId,
+          productId: pid,
+          productName: item.productName || productName,
+          quantity: qty,
+        });
+      }
+    );
+  };
+
+  if (actorIsAdmin && !isExt) {
+    return readMainProductStock(pid, (err, row) => {
+      if (err) return cb(err);
+      if (!row) return cb(new Error('المنتج غير موجود في المخزون الرئيسي'));
+      const available = Number(row.stock) || 0;
+      if (qty > available) {
+        return cb(new Error(`الكمية غير متوفرة في المخزون الرئيسي (المتوفر: ${available})`));
+      }
+      applyMainWarehouseProductSaleDelta(String(row.id), qty, (dedErr) => {
+        finishDamage(row.name, row.cost, dedErr);
+      });
+    });
+  }
+
+  const warehouseEmployeeId = isExt && actorIsAdmin ? String(sellerId || actorId) : actorId;
+  if (!warehouseEmployeeId) return cb(new Error('تعذر تحديد مستودع الموظف للاستبدال'));
+
+  const resolveExtMeta = (next) => {
+    if (!isExt) {
+      return readMainProductStock(pid, (pErr, row) => {
+        if (pErr) return cb(pErr);
+        next(row?.name || item.productName, Number(row?.cost) || 0);
+      });
+    }
+    const extId = pid.replace(/^ext:/i, '').trim();
+    db.get(
+      'SELECT productName, priceMin FROM external_purchases WHERE CAST(id AS TEXT) = CAST(? AS TEXT)',
+      [extId],
+      (extErr, extRow) => {
+        if (extErr) return cb(extErr);
+        next(extRow?.productName || item.productName || pid, Number(extRow?.priceMin) || 0);
+      }
+    );
+  };
+
+  readEmployeeWarehouseQty(warehouseEmployeeId, pid, (whErr, available) => {
+    if (whErr) return cb(whErr);
+    if (qty > available) {
+      const who = actorIsAdmin ? 'مستودع البائع' : 'مستودعك';
+      return cb(new Error(`الكمية غير متوفرة في ${who} (المتوفر: ${available})`));
+    }
+    applyEmployeeWarehouseDelta(warehouseEmployeeId, pid, -qty, (dedErr) => {
+      if (dedErr) {
+        const who = actorIsAdmin ? 'مستودع البائع' : 'مستودعك';
+        return cb(new Error(`الكمية غير متوفرة في ${who}`));
+      }
+      resolveExtMeta((name, cost) => finishDamage(name, cost, null));
+    });
+  });
+};
+
+const buildSaleExchangeEligibility = (saleId, actor, cb) => {
+  const actorIsAdmin = isExchangeMainStockActor(actor);
+  const actorId = String(actor?.id || '');
+
+  db.get(`SELECT * FROM sales WHERE ${sqlTextEq('id')}`, [String(saleId)], (err, sale) => {
+    if (err) return cb(err);
+    if (!sale) return cb(new Error('الفاتورة غير موجودة'));
+
+    db.all(
+      `SELECT * FROM sale_items WHERE ${sqlTextEq('saleId')}`,
+      [String(saleId)],
+      (itemsErr, saleItems) => {
+        if (itemsErr) return cb(itemsErr);
+        exchangedQtyBySale(saleId, (exErr, exchangedMap) => {
+          if (exErr) return cb(exErr);
+
+          const lines = (saleItems || []).map((si) => {
+            const pid = String(si.productId ?? '').trim();
+            const sold = Number(si.quantity) || 0;
+            const exchanged = exchangedMap.get(pid) || 0;
+            const remainingExchangeable = Math.max(0, sold - exchanged);
+            return {
+              productId: pid,
+              productName: si.productName || pid,
+              soldQuantity: sold,
+              exchangedQuantity: exchanged,
+              remainingExchangeable,
+              availableStock: 0,
+            };
+          });
+
+          let pending = lines.length;
+          if (pending === 0) return cb(null, { saleId: String(saleId), items: [] });
+
+          lines.forEach((line) => {
+            const isExt = line.productId.toLowerCase().startsWith('ext:');
+            const stockCb = (stockErr, stock) => {
+              if (!stockErr) line.availableStock = Number(stock) || 0;
+              pending--;
+              if (pending === 0) cb(null, { saleId: String(saleId), items: lines });
+            };
+            if (actorIsAdmin && !isExt) {
+              readMainProductStock(line.productId, (pErr, row) => {
+                stockCb(pErr, row?.stock);
+              });
+            } else {
+              const whEmp = isExt && actorIsAdmin ? String(sale.employeeId || actorId) : actorId;
+              readEmployeeWarehouseQty(whEmp, line.productId, (wErr, qty) => stockCb(wErr, qty));
+            }
+          });
+        });
+      }
+    );
+  });
+};
+
+const processSaleExchange = (saleId, body, actor, cb) => {
+  const reason = String(body.reason || '').trim();
+  const notes = body.notes != null ? String(body.notes) : null;
+  const rawItems = Array.isArray(body.items) ? body.items : [];
+  const items = rawItems
+    .map((i) => ({
+      productId: String(i.productId || '').trim(),
+      productName: i.productName != null ? String(i.productName) : null,
+      quantity: Math.abs(Number(i.quantity) || 0),
+    }))
+    .filter((i) => i.productId && i.quantity > 0);
+
+  if (!reason) return cb(new Error('سبب الاستبدال مطلوب'));
+  if (!items.length) return cb(new Error('يرجى اختيار منتج وكمية للاستبدال'));
+
+  const actorIsAdmin = isExchangeMainStockActor(actor);
+  const actorId = String(actor?.id || '');
+  const actorName = actor?.name || actor?.username || '';
+
+  db.get(`SELECT * FROM sales WHERE ${sqlTextEq('id')}`, [String(saleId)], (err, sale) => {
+    if (err) return cb(err);
+    if (!sale) return cb(new Error('الفاتورة غير موجودة'));
+    const st = String(sale.status || '');
+    if (st === 'ملغي' || st === 'cancelled') return cb(new Error('لا يمكن الاستبدال على فاتورة ملغاة'));
+
+    db.all(
+      `SELECT * FROM sale_items WHERE ${sqlTextEq('saleId')}`,
+      [String(saleId)],
+      (itemsErr, saleItems) => {
+        if (itemsErr) return cb(itemsErr);
+        const soldByProduct = new Map();
+        (saleItems || []).forEach((si) => {
+          soldByProduct.set(String(si.productId ?? '').trim(), {
+            quantity: Number(si.quantity) || 0,
+            productName: si.productName,
+          });
+        });
+
+        exchangedQtyBySale(saleId, (exErr, exchangedMap) => {
+          if (exErr) return cb(exErr);
+
+          for (const item of items) {
+            const sold = soldByProduct.get(item.productId);
+            if (!sold) return cb(new Error(`المنتج ${item.productId} غير موجود في هذه الفاتورة`));
+            const exchanged = exchangedMap.get(item.productId) || 0;
+            const remaining = Math.max(0, sold.quantity - exchanged);
+            if (item.quantity > remaining) {
+              return cb(
+                new Error(
+                  `كمية الاستبدال للمنتج "${sold.productName || item.productId}" أكبر من المتبقي (${remaining})`
+                )
+              );
+            }
+            if (!item.productName) item.productName = sold.productName;
+          }
+
+          db.run('BEGIN TRANSACTION', (beginErr) => {
+            if (beginErr) return cb(beginErr);
+            const results = [];
+            let idx = 0;
+            const step = (stepErr) => {
+              if (stepErr) {
+                return db.run('ROLLBACK', () => cb(stepErr));
+              }
+              if (idx >= items.length) {
+                return db.run('COMMIT', (cErr) => {
+                  if (cErr) return cb(cErr);
+                  cb(null, { saleId: String(saleId), reason, records: results });
+                });
+              }
+              const current = items[idx++];
+              processSaleExchangeItem(
+                {
+                  saleId,
+                  item: current,
+                  reason,
+                  notes,
+                  actorIsAdmin,
+                  actorId,
+                  actorName,
+                  sellerId: sale.employeeId,
+                },
+                (itemErr, rec) => {
+                  if (itemErr) return step(itemErr);
+                  results.push(rec);
+                  step(null);
+                }
+              );
+            };
+            step(null);
+          });
+        });
+      }
+    );
+  });
+};
 
 const damageNowIso = () => new Date().toISOString();
 

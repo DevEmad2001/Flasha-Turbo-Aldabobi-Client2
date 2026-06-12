@@ -1,12 +1,16 @@
 /**
- * One-shot script: recreates all tables and seeds demo data.
- * Usage: set SQLITECLOUD_CONNECTION_STRING then: node server/run-seed.js
+ * One-shot script: seeds demo data into all tables.
+ * Usage: set SQLITECLOUD_CONNECTION_STRING then: node server/run-seed.js [--fresh]
+ * --fresh  clears all tables before seeding (default when SEED_FRESH=1)
  */
 
 require('./postgres-env');
 const db = require('./database');
 const dialect = db.dialect || 'sqlitecloud';
 const isSqlServer = dialect === 'sqlserver';
+const freshSeed =
+  process.argv.includes('--fresh') ||
+  (!process.argv.includes('--no-fresh') && /^(1|true|yes)$/i.test(String(process.env.SEED_FRESH || '1')));
 
 function rewriteSql(sql) {
   if (isSqlServer) {
@@ -46,8 +50,9 @@ const exec = (label, sql, params) => {
   });
 };
 
-console.log('⏳ Waiting for database connection...');
+console.log('⏳ Waiting for database connection and schema migrations...');
 (db.ready || Promise.resolve()).then(() => {
+  const runSeedData = () => {
   console.log('🚀 Seeding data...\n');
 
   // 1. Categories
@@ -64,7 +69,7 @@ console.log('⏳ Waiting for database connection...');
 
   // 3. Roles
   exec('roles', 'INSERT OR IGNORE INTO roles (name, permissions) VALUES (?, ?)', ['admin', '["all"]']);
-  exec('roles', 'INSERT OR IGNORE INTO roles (name, permissions) VALUES (?, ?)', ['employee', '["view_dashboard","view_products","view_sales","view_pos","view_returns","view_customers","create_customers","view_external_purchase","create_external_purchase"]']);
+  exec('roles', 'INSERT OR IGNORE INTO roles (name, permissions) VALUES (?, ?)', ['employee', '["view_dashboard","view_products","view_sales","view_pos","view_returns","create_returns","view_customers","create_customers","view_external_purchase","create_external_purchase","view_lost_items","create_lost_items","view_damage_warehouse","manage_damage_warehouse","view_employee_warehouses"]']);
 
   // 4. Products
   const products = [
@@ -124,8 +129,8 @@ console.log('⏳ Waiting for database connection...');
       [name, username, username, phone, role, salary, daysAgo(90), 'active']);
   });
 
-  // 6. Employee Warehouses
-  for (let eid = 2; eid <= 8; eid++) {
+  // 6. Employee Warehouses (assign first 15 products to each employee incl. admin)
+  for (let eid = 1; eid <= 8; eid++) {
     for (let pid = 1; pid <= 15; pid++) {
       const qty = Math.floor(Math.random() * 15) + 3;
       const cost = 5 + Math.random() * 30;
@@ -362,4 +367,39 @@ console.log('⏳ Waiting for database connection...');
   exec('appSettings', 'INSERT OR IGNORE INTO app_settings (setting_key, setting_value) VALUES (?, ?)', ['tax_rate', '0']);
   exec('appSettings', 'INSERT OR IGNORE INTO app_settings (setting_key, setting_value) VALUES (?, ?)', ['session_idle_timeout_minutes', '60']);
 
+  };
+
+  const clearTables = [
+    'stock_movements', 'damage_records', 'sale_items', 'sale_payments',
+    'transfer_items', 'withdrawal_items', 'return_items',
+    'lost_items', 'external_purchases', 'customer_requests', 'notifications',
+    'sales', 'transfers', 'withdrawals', 'returns',
+    'employee_warehouses', 'expenses', 'cash', 'product_stock_additions',
+    'products', 'customers', 'suppliers', 'categories', 'expense_categories',
+    'employees', 'roles', 'app_settings',
+  ];
+
+  const clearAllTables = (cb) => {
+    let i = 0;
+    db.run('PRAGMA foreign_keys = OFF', () => {
+      const next = () => {
+        if (i >= clearTables.length) {
+          db.run('DELETE FROM sqlite_sequence', () => {
+            db.run('PRAGMA foreign_keys = ON', () => cb());
+          });
+          return;
+        }
+        const table = clearTables[i++];
+        db.run(`DELETE FROM ${table}`, () => next());
+      };
+      next();
+    });
+  };
+
+  if (freshSeed) {
+    console.log('🧹 Clearing existing data before seed...');
+    clearAllTables(runSeedData);
+  } else {
+    runSeedData();
+  }
 });

@@ -31,18 +31,30 @@ import { getProducts, Product as ApiProduct } from "@/api/products";
 import { getEmployees, Employee } from "@/api/employees";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { getSales, getSale, createSale, updateSale, deleteSale, Sale as ApiSale } from "@/api/sales";
+import {
+  getSales,
+  getSale,
+  createSale,
+  updateSale,
+  deleteSale,
+  getSaleExchangeEligibility,
+  createSaleExchange,
+  type SaleExchangeLine,
+  Sale as ApiSale,
+} from "@/api/sales";
+
+type ExchangeRowDraft = { productId: string; quantity: string };
 import { getCustomers } from "@/api/customers";
 import { getEmployeeExternalInventory, ExternalInventoryItem } from "@/api/externalInventory";
 import { getEmployeeWarehouses } from "@/api/employeeWarehouses";
 import { getReturns } from "@/api/returns";
+import { getSellerAvailableProducts } from "@/api/lostItems";
 import {
   adjustedSaleTotals,
   getReturnedQtyForInvoice,
   returnedQtyByInvoiceFromReturns,
 } from "@/lib/saleReturnsAdjust";
 import { formatPaymentBreakdownDisplay, payMethodLabelAr } from "@/lib/splitPaymentDisplay";
-import { useNavigate } from "react-router-dom";
 
 /** حقول ربط فاتورة بمرتجع — قد تصل من SQL Server بأحرف مختلفة */
 function pickSaleReissueField(
@@ -107,12 +119,12 @@ export default function Sales() {
   const { user, hasPermission } = useAuth();
   const { t } = useLanguage();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const isAdmin = user?.role === 'admin' || user?.role === 'مدير النظام';
   const canCreateSales = isAdmin || hasPermission('manage_sales') || hasPermission('create_sales');
   const canEditSales = isAdmin || hasPermission('manage_sales') || hasPermission('edit_sales');
   const canDeleteSales = isAdmin || hasPermission('manage_sales') || hasPermission('delete_sales');
   const canCreateReturns = isAdmin || hasPermission('manage_returns') || hasPermission('create_returns');
+  const canExchangeDamage = isAdmin || hasPermission('manage_damage_warehouse') || hasPermission('create_returns');
 
   // Fetch data
   const { data: apiProducts = [] } = useQuery({ 
@@ -340,26 +352,12 @@ export default function Sales() {
   const getReturnedQty = (invoiceId: string, productId: string) =>
     getReturnedQtyForInvoice(returnedQtyByInvoice, invoiceId, productId);
 
-  const canReturnSale = useCallback(
+  const canExchangeSale = useCallback(
     (sale: Sale) =>
-      canCreateReturns || String(sale.employeeId) === String(user?.id ?? ""),
-    [canCreateReturns, user?.id]
+      canExchangeDamage &&
+      (isAdmin || canCreateReturns || String(sale.employeeId) === String(user?.id ?? "")),
+    [canExchangeDamage, isAdmin, canCreateReturns, user?.id]
   );
-
-  const startReturnForSale = useCallback((sale: Sale) => {
-    const customerId =
-      sale.customer?.id && sale.customer.id !== "unknown" ? sale.customer.id : "unknown";
-    navigate("/returns", {
-      state: {
-        presetReturn: {
-          returnType: "عميل" as const,
-          customerId,
-          reason: "استبدال",
-          saleId: String(sale.id),
-        },
-      },
-    });
-  }, [navigate]);
 
   const invoiceHasAcceptedReturn = (invoiceId: string) =>
     Array.from(returnedQtyByInvoice.get(String(invoiceId))?.values() || []).some((qty) => (Number(qty) || 0) > 0);
@@ -404,6 +402,186 @@ export default function Sales() {
   const [editingSaleOriginalQtyByProduct, setEditingSaleOriginalQtyByProduct] = useState<Record<string, number>>({});
   const [isViewDialogOpen, setIsViewDialogOpen] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+  const [exchangeSale, setExchangeSale] = useState<Sale | null>(null);
+  const [exchangeReason, setExchangeReason] = useState("");
+  const [exchangeRows, setExchangeRows] = useState<ExchangeRowDraft[]>([{ productId: "", quantity: "" }]);
+
+  const {
+    data: exchangeEligibility,
+    isLoading: isLoadingExchange,
+    isError: isExchangeEligibilityError,
+  } = useQuery({
+    queryKey: ["sale-exchange-eligibility", exchangeSale?.id],
+    queryFn: () => getSaleExchangeEligibility(String(exchangeSale!.id)),
+    enabled: !!exchangeSale?.id,
+    retry: 1,
+  });
+
+  const { data: exchangeSellerProducts = [] } = useQuery({
+    queryKey: ["seller-available-products", "exchange", user?.id],
+    queryFn: () => getSellerAvailableProducts(String(user!.id)),
+    enabled: !!exchangeSale?.id && !isAdmin && !!user?.id,
+  });
+
+  const exchangeLines = useMemo((): SaleExchangeLine[] => {
+    if (!exchangeSale?.items?.length) return [];
+    return exchangeSale.items.map((item) => {
+      const pid = String(item.productId).trim();
+      const apiLine = exchangeEligibility?.items?.find(
+        (l) => String(l.productId).trim() === pid
+      );
+      const sellerStock = exchangeSellerProducts.find(
+        (p) => String(p.id).trim() === pid
+      )?.availableStock;
+      const catalogStock = products.find((p) => String(p.id).trim() === pid)?.stock;
+      const sold = apiLine?.soldQuantity ?? item.quantity;
+      const exchanged = apiLine?.exchangedQuantity ?? 0;
+      const remaining = apiLine?.remainingExchangeable ?? Math.max(0, sold - exchanged);
+      const availableStock = isAdmin
+        ? (apiLine?.availableStock ?? catalogStock ?? 0)
+        : (apiLine?.availableStock ?? sellerStock ?? 0);
+      return {
+        productId: pid,
+        productName: item.productName || pid,
+        soldQuantity: sold,
+        exchangedQuantity: exchanged,
+        remainingExchangeable: remaining,
+        availableStock: Number(availableStock) || 0,
+      };
+    }).filter((l) => l.remainingExchangeable > 0);
+  }, [exchangeSale, exchangeEligibility, exchangeSellerProducts, products, isAdmin]);
+
+  const getExchangeLine = useCallback(
+    (productId: string) => exchangeLines.find((l) => String(l.productId) === String(productId)),
+    [exchangeLines]
+  );
+
+  const exchangeMutation = useMutation({
+    mutationFn: ({
+      saleId,
+      body,
+    }: {
+      saleId: string;
+      body: {
+        reason: string;
+        items: Array<{ productId: string; productName?: string; quantity: number }>;
+      };
+    }) => createSaleExchange(saleId, body),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["damage-records"] });
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["employeeWarehouses"] });
+      queryClient.invalidateQueries({ queryKey: ["sales"] });
+      setExchangeSale(null);
+      setExchangeReason("");
+      setExchangeRows([{ productId: "", quantity: "" }]);
+      toast({
+        title: "تم الاستبدال",
+        description: "تم تسجيل المنتجات في مستودع الإتلاف وخصم الكمية من المخزن",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        variant: "destructive",
+        title: "فشل الاستبدال",
+        description: error.message,
+      });
+    },
+  });
+
+  const openExchangeDialog = useCallback((sale: Sale) => {
+    setExchangeSale(sale);
+    setExchangeReason("");
+    setExchangeRows([{ productId: "", quantity: "" }]);
+  }, []);
+
+  const updateExchangeRow = (index: number, patch: Partial<ExchangeRowDraft>) => {
+    setExchangeRows((prev) =>
+      prev.map((row, i) => (i === index ? { ...row, ...patch } : row))
+    );
+  };
+
+  const addExchangeRow = () => {
+    setExchangeRows((prev) => [...prev, { productId: "", quantity: "" }]);
+  };
+
+  const removeExchangeRow = (index: number) => {
+    setExchangeRows((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== index)));
+  };
+
+  const handleSubmitExchange = () => {
+    if (!exchangeSale) return;
+
+    const parsedRows = exchangeRows
+      .map((row) => {
+        const line = getExchangeLine(row.productId);
+        if (!line || !row.productId) return null;
+        const quantity = Number(row.quantity);
+        if (!quantity || quantity <= 0) return null;
+        return {
+          productId: line.productId,
+          productName: line.productName,
+          quantity,
+          maxExchange: line.remainingExchangeable,
+          availableStock: line.availableStock,
+        };
+      })
+      .filter(Boolean) as Array<{
+      productId: string;
+      productName: string;
+      quantity: number;
+      maxExchange: number;
+      availableStock: number;
+    }>;
+
+    if (!parsedRows.length) {
+      toast({
+        variant: "destructive",
+        title: "اختر منتجاً وكمية",
+        description: "حدد منتجاً من الفاتورة وأدخل كمية الاستبدال",
+      });
+      return;
+    }
+
+    const reason = exchangeReason.trim();
+    if (!reason) {
+      toast({ variant: "destructive", title: "سبب الاستبدال مطلوب" });
+      return;
+    }
+
+    for (const item of parsedRows) {
+      if (item.quantity > item.maxExchange) {
+        toast({
+          variant: "destructive",
+          title: "كمية غير صالحة",
+          description: `الكمية أكبر من المتبقي في الفاتورة (${item.maxExchange})`,
+        });
+        return;
+      }
+      if (item.quantity > item.availableStock) {
+        toast({
+          variant: "destructive",
+          title: "غير متوفر في المخزن",
+          description: isAdmin
+            ? `المتوفر في المخزون الرئيسي: ${item.availableStock}`
+            : `المتوفر في مستودعك: ${item.availableStock}`,
+        });
+        return;
+      }
+    }
+
+    exchangeMutation.mutate({
+      saleId: String(exchangeSale.id),
+      body: {
+        reason,
+        items: parsedRows.map(({ productId, productName, quantity }) => ({
+          productId,
+          productName,
+          quantity,
+        })),
+      },
+    });
+  };
   const [saleToDelete, setSaleToDelete] = useState<Sale | null>(null);
   const [showUnpaidOnly, setShowUnpaidOnly] = useState(false);
   const [newPaymentAmount, setNewPaymentAmount] = useState("");
@@ -2401,15 +2579,15 @@ export default function Sales() {
                   </div>
                 )}
                 <div className="flex gap-2">
-                  {canReturnSale(sale) && !isReadOnly && (
+                  {canExchangeSale(sale) && !isReadOnly && (
                   <Button
                     variant="outline"
                     size="sm"
                     className="gap-1.5 shrink-0"
-                    title="إرجاع / استبدال"
+                    title="استبدال — تسجيل إتلاف وخصم من المخزن"
                     onClick={(e) => {
                       e.stopPropagation();
-                      startReturnForSale(sale);
+                      openExchangeDialog(sale);
                     }}
                   >
                     <RotateCcw size={16} />
@@ -2770,6 +2948,148 @@ export default function Sales() {
         </div>
       )}
       </div>
+      {/* Exchange Dialog */}
+      <Dialog
+        open={!!exchangeSale}
+        onOpenChange={(open) => {
+          if (!open && !exchangeMutation.isPending) {
+            setExchangeSale(null);
+            setExchangeRows([{ productId: "", quantity: "" }]);
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>استبدال — فاتورة #{exchangeSale?.id}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-3">
+              <Label>اختر المنتجات وكميات الاستبدال من الفاتورة</Label>
+              {isLoadingExchange && (
+                <p className="text-xs text-muted-foreground">جاري تحميل بيانات المخزون...</p>
+              )}
+              {isExchangeEligibilityError && (
+                <p className="text-xs text-amber-600">
+                  تعذر تحميل رصيد المخزون — يمكنك اختيار المنتجات من الفاتورة وسيتم التحقق عند التأكيد.
+                </p>
+              )}
+              {exchangeLines.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  لا توجد منتجات متبقية للاستبدال في هذه الفاتورة.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {exchangeRows.map((row, index) => {
+                    const line = getExchangeLine(row.productId);
+                    const maxQty = line?.remainingExchangeable;
+                    const usedElsewhere = new Set(
+                      exchangeRows
+                        .filter((_, i) => i !== index)
+                        .map((r) => r.productId)
+                        .filter(Boolean)
+                    );
+                    const productOptions = exchangeLines.filter(
+                      (l) => !usedElsewhere.has(l.productId) || l.productId === row.productId
+                    );
+                    return (
+                      <div key={index} className="rounded-lg border p-3 space-y-2">
+                        <div className="flex gap-2 items-start">
+                          <div className="flex-1 space-y-2">
+                            <Select
+                              value={row.productId || undefined}
+                              onValueChange={(v) => updateExchangeRow(index, { productId: v, quantity: "" })}
+                            >
+                              <SelectTrigger>
+                                <SelectValue placeholder="اختر منتجاً من الفاتورة..." />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {productOptions.map((opt) => (
+                                  <SelectItem key={opt.productId} value={opt.productId}>
+                                    {opt.productName} — مباع: {opt.soldQuantity}
+                                    {opt.exchangedQuantity > 0 ? ` (مستبدل: ${opt.exchangedQuantity})` : ""}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            {line && (
+                              <p className="text-xs text-muted-foreground">
+                                متبقي للاستبدال: {line.remainingExchangeable}
+                                {line.availableStock >= 0
+                                  ? ` | متوفر في ${isAdmin ? "المخزون الرئيسي" : "مستودعك"}: ${line.availableStock}`
+                                  : ""}
+                              </p>
+                            )}
+                            <Input
+                              type="number"
+                              min={1}
+                              max={maxQty}
+                              disabled={!row.productId}
+                              value={row.quantity}
+                              onChange={(e) => updateExchangeRow(index, { quantity: e.target.value })}
+                              placeholder={line ? `الكمية (حد أقصى ${line.remainingExchangeable})` : "الكمية"}
+                            />
+                          </div>
+                          {exchangeRows.length > 1 && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="shrink-0 text-destructive"
+                              onClick={() => removeExchangeRow(index)}
+                            >
+                              <X size={16} />
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="gap-1"
+                    onClick={addExchangeRow}
+                    disabled={exchangeRows.length >= exchangeLines.length}
+                  >
+                    <Plus size={14} />
+                    إضافة منتج آخر
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label>سبب الاستبدال</Label>
+              <Textarea
+                value={exchangeReason}
+                onChange={(e) => setExchangeReason(e.target.value)}
+                placeholder="مثال: عيب مصنع، كسر، غير مطابق..."
+                rows={2}
+              />
+            </div>
+
+            <p className="text-xs text-muted-foreground">
+              {isAdmin
+                ? "عند التأكيد: تُسجَّل الكمية في مستودع الإتلاف ويُخصم من المخزون الرئيسي."
+                : "عند التأكيد: تُسجَّل الكمية في مستودع الإتلاف ويُخصم من مستودعك."}
+            </p>
+            <div className="flex gap-2 justify-end">
+              <Button
+                variant="outline"
+                onClick={() => setExchangeSale(null)}
+                disabled={exchangeMutation.isPending}
+              >
+                إلغاء
+              </Button>
+              <Button onClick={handleSubmitExchange} disabled={exchangeMutation.isPending}>
+                {exchangeMutation.isPending ? "جاري التنفيذ..." : "تأكيد الاستبدال"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Delete Confirmation Dialog */}
       <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
         <DialogContent>
