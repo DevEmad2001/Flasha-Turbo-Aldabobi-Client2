@@ -43,10 +43,16 @@ export default function ExternalPurchase() {
   const canView = hasPermission('view_external_purchase') || hasPermission('view_employee_warehouses');
   const { t } = useLanguage();
   const currency = t("د.أ", "JD");
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = user?.role === 'admin' || user?.role === 'مدير النظام';
   const canCreatePurchases = isAdmin || hasPermission('manage_external_purchase') || hasPermission('create_external_purchase');
   const canEditPurchases = isAdmin || hasPermission('manage_external_purchase') || hasPermission('edit_external_purchase');
   const canDeletePurchases = isAdmin || hasPermission('manage_external_purchase') || hasPermission('delete_external_purchase');
+  const canManageSuppliers =
+    isAdmin ||
+    hasPermission('manage_external_purchase') ||
+    hasPermission('create_external_purchase') ||
+    hasPermission('edit_external_purchase') ||
+    hasPermission('delete_external_purchase');
   const canManagePurchases = canEditPurchases; // for confirm/reject
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -70,7 +76,7 @@ export default function ExternalPurchase() {
   const { data: employees = [] } = useQuery({
     queryKey: ['employees'],
     queryFn: getEmployees,
-    enabled: canView,
+    enabled: canView && isAdmin,
   });
 
   const createMutation = useMutation({
@@ -476,6 +482,7 @@ export default function ExternalPurchase() {
         </div>
         
         <div className="flex gap-2">
+          {canManageSuppliers && (
           <Dialog open={isSuppliersDialogOpen} onOpenChange={setIsSuppliersDialogOpen}>
             <DialogTrigger asChild>
               <Button variant="outline" className="gap-2">
@@ -581,6 +588,7 @@ export default function ExternalPurchase() {
               </div>
             </DialogContent>
           </Dialog>
+          )}
 
           <Dialog open={isAddDialogOpen} onOpenChange={(open) => {
             // لا تسمح بإغلاق الحوار أثناء الحفظ حتى لا يعاد فتحه والنقر مجدداً

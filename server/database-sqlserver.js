@@ -811,8 +811,19 @@ const ready = (async () => {
   await runWithRetry('seed roles/employees', async () => {
     const roleRes = await pool.request().query("SELECT TOP 1 id FROM roles WHERE name = 'admin'");
     if (roleRes.recordset.length === 0) {
-      await pool.request().query("INSERT INTO roles (name, permissions) VALUES ('admin', '[]')");
+      await pool.request().query("INSERT INTO roles (name, permissions) VALUES ('admin', '[\"all\"]')");
       console.log('Admin role seeded');
+    } else {
+      const adminPermsRes = await pool.request().query("SELECT permissions FROM roles WHERE name = 'admin'");
+      let adminPerms = [];
+      try {
+        adminPerms = JSON.parse(adminPermsRes.recordset[0]?.permissions || '[]');
+      } catch {
+        adminPerms = [];
+      }
+      if (!Array.isArray(adminPerms) || (!adminPerms.includes('all') && adminPerms.length === 0)) {
+        await pool.request().query("UPDATE roles SET permissions = '[\"all\"]' WHERE name = 'admin'");
+      }
     }
 
     const employeeRoleRes = await pool.request().query("SELECT permissions FROM roles WHERE name = 'employee'");

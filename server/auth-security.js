@@ -101,7 +101,17 @@ function requiredPermissions(req) {
   }
   if (/^\/employees\/[^/]+\/warehouse-data/.test(path)) return ['manage_employee_warehouses'];
   if (/^\/employees/.test(path)) {
-    return byMethod(['view_employees'], 'create_employees', 'edit_employees', 'delete_employees', 'manage_employees');
+    const employeePerms = byMethod(
+      ['view_employees'],
+      'create_employees',
+      'edit_employees',
+      'delete_employees',
+      'manage_employees'
+    );
+    if (read) {
+      return [...new Set([...employeePerms, 'view_external_purchase', 'create_external_purchase'])];
+    }
+    return employeePerms;
   }
   if (/^\/employee-warehouses/.test(path)) {
     return read ? ['view_employee_warehouses'] : ['manage_employee_warehouses'];
@@ -141,17 +151,17 @@ function requiredPermissions(req) {
     return byMethod(['view_customers'], 'create_customers', 'edit_customers', 'delete_customers', 'manage_customers');
   }
   if (/^\/suppliers/.test(path)) {
-    const supplierPerms = byMethod(
-      ['view_external_purchase', 'view_accounting'],
+    if (read) {
+      return ['view_external_purchase', 'view_accounting'];
+    }
+    // Anyone who can work with external purchases can maintain the supplier list.
+    return [
       'create_external_purchase',
       'edit_external_purchase',
       'delete_external_purchase',
-      'manage_external_purchase'
-    );
-    if (!read) {
-      return [...new Set([...supplierPerms, 'manage_accounting'])];
-    }
-    return supplierPerms;
+      'manage_external_purchase',
+      'manage_accounting',
+    ];
   }
   if (/^\/expenses/.test(path)) {
     return byMethod(['view_expenses'], 'create_expenses', 'edit_expenses', 'delete_expenses', 'manage_expenses');
