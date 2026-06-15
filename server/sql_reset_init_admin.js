@@ -70,6 +70,14 @@ async function ensureSalesReissueColumns(pool) {
   }
   await ensureColumn(pool, 'sales', 'reissuedFromInvoiceId', 'reissuedFromInvoiceId NVARCHAR(255)');
   await ensureColumn(pool, 'sales', 'reissueSourceReturnId', 'reissueSourceReturnId NVARCHAR(255)');
+  await ensureColumn(pool, 'sales', 'notes', 'notes NVARCHAR(MAX)');
+  await ensureColumn(pool, 'sales', 'customerRequestId', 'customerRequestId NVARCHAR(255)');
+  await ensureColumn(pool, 'customer_requests', 'linkedSaleId', 'linkedSaleId NVARCHAR(255)');
+  await ensureColumn(pool, 'customer_requests', 'preparedAt', 'preparedAt NVARCHAR(50)');
+  await ensureColumn(pool, 'customer_requests', 'approvedAt', 'approvedAt NVARCHAR(50)');
+  await ensureColumn(pool, 'customer_requests', 'approvedBy', 'approvedBy NVARCHAR(255)');
+  await ensureColumn(pool, 'customer_requests', 'rejectionReason', 'rejectionReason NVARCHAR(MAX)');
+  await ensureColumn(pool, 'customer_requests', 'preparedProducts', 'preparedProducts NVARCHAR(MAX)');
 }
 
 async function verifyReissueColumns(pool) {

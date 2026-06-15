@@ -776,6 +776,14 @@ const ready = (async () => {
   await ensureColumn('sales', 'discount_percentage', 'discount_percentage FLOAT DEFAULT 0');
   await ensureColumn('sales', 'discount_amount', 'discount_amount FLOAT DEFAULT 0');
   await ensureColumn('sales', 'final_total', 'final_total FLOAT DEFAULT 0');
+  await ensureColumn('sales', 'notes', 'notes NVARCHAR(MAX)');
+  await ensureColumn('sales', 'customerRequestId', 'customerRequestId NVARCHAR(255)');
+  await ensureColumn('customer_requests', 'linkedSaleId', 'linkedSaleId NVARCHAR(255)');
+  await ensureColumn('customer_requests', 'preparedAt', 'preparedAt NVARCHAR(50)');
+  await ensureColumn('customer_requests', 'approvedAt', 'approvedAt NVARCHAR(50)');
+  await ensureColumn('customer_requests', 'approvedBy', 'approvedBy NVARCHAR(255)');
+  await ensureColumn('customer_requests', 'rejectionReason', 'rejectionReason NVARCHAR(MAX)');
+  await ensureColumn('customer_requests', 'preparedProducts', 'preparedProducts NVARCHAR(MAX)');
   await ensureColumn('customers', 'totalPurchases', 'totalPurchases FLOAT DEFAULT 0');
   await ensureColumn('customers', 'lastPurchaseDate', 'lastPurchaseDate NVARCHAR(50)');
   await ensureColumn('customers', 'shopName', 'shopName NVARCHAR(255)');
