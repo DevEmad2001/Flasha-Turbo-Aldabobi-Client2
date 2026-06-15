@@ -169,6 +169,8 @@ export interface AccountingOverview {
   totalCustomerDebts: number;
   totalProductCosts: number;
   totalInventoryCost: number;
+  /** قيمة المفقودات (تكلفة) — للعرض والشفافية */
+  lostItemsValue?: number;
   totalExpenses: number;
   totalReturns: number;
   /** صافي الربح بعد المرتجعات والمصروفات (أدمن + موظفين) */

@@ -11,7 +11,7 @@ export interface ExternalPurchase {
   invoiceImage?: string;
   date: string;
   notes?: string;
-  status: "مكتمل" | "معلق" | "مرفوض";
+  status: "مكتمل" | "معلق" | "مرفوض" | "قيد التنفيذ" | "ملغي";
   employeeId?: string;
   employeeName?: string;
   priceMin?: number;
@@ -22,6 +22,12 @@ export interface ExternalPurchase {
 
 import { API_BASE_URL } from './config';
 import { throwReadableUploadError } from './uploadErrors';
+
+/** طلبات بانتظار موافقة الإدارة — لا يُضاف مخزون حتى التأكيد */
+export const EXTERNAL_PURCHASE_AWAITING_STATUSES = ['معلق', 'قيد التنفيذ'] as const;
+
+export const isExternalPurchaseAwaitingApproval = (status: string | undefined) =>
+  EXTERNAL_PURCHASE_AWAITING_STATUSES.includes(status as (typeof EXTERNAL_PURCHASE_AWAITING_STATUSES)[number]);
 
 // GET /external-purchases
 export const getExternalPurchases = async (employeeId?: string): Promise<ExternalPurchase[]> => {

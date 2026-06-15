@@ -1,5 +1,145 @@
 import { formatPaymentBreakdownDisplay, payMethodLabelAr } from "./splitPaymentDisplay";
 
+/** Default logo on printed sales invoices and daily receipts (used when no configured logo). */
+export const DEFAULT_INVOICE_LOGO_URL = "/logorepictnew.png";
+
+const INVOICE_LOGO_STORAGE_KEY = "invoice_logo_url";
+
+/**
+ * Configurable invoice/receipt logo (requirement #15).
+ * The value is provided by the server (login/me/app-settings) and cached in localStorage so
+ * print templates — which are synchronous — can read it without an async fetch.
+ */
+export function getInvoiceLogoUrl(): string {
+  try {
+    const v = localStorage.getItem(INVOICE_LOGO_STORAGE_KEY);
+    if (v && v.trim()) return v.trim();
+  } catch {
+    /* localStorage unavailable */
+  }
+  return DEFAULT_INVOICE_LOGO_URL;
+}
+
+/** Persist the configured logo (called after login / settings update). */
+export function setInvoiceLogoUrl(url: string | null | undefined): void {
+  try {
+    if (url && String(url).trim()) {
+      localStorage.setItem(INVOICE_LOGO_STORAGE_KEY, String(url).trim());
+    }
+  } catch {
+    /* localStorage unavailable */
+  }
+}
+
+/** @deprecated Use getInvoiceLogoUrl() so settings-configured logos are honored. */
+export const INVOICE_LOGO_URL = DEFAULT_INVOICE_LOGO_URL;
+
+/** Opens the print dialog without closing before the user finishes (print() is non-blocking). */
+export function openPrintDocument(html: string): void {
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("aria-hidden", "true");
+  iframe.title = "print";
+  iframe.style.cssText =
+    "position:fixed;left:-10000px;top:0;width:80mm;min-height:120px;border:0;visibility:hidden";
+  document.body.appendChild(iframe);
+
+  const win = iframe.contentWindow;
+  if (!win) {
+    document.body.removeChild(iframe);
+    openPrintPopup(html);
+    return;
+  }
+
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    try {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const doc = win.document;
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  const waitForImages = (cb: () => void) => {
+    const imgs = Array.from(doc.querySelectorAll("img"));
+    if (imgs.length === 0) {
+      cb();
+      return;
+    }
+    let done = 0;
+    const tick = () => {
+      done += 1;
+      if (done >= imgs.length) cb();
+    };
+    imgs.forEach((img) => {
+      if (img.complete) tick();
+      else {
+        img.addEventListener("load", tick, { once: true });
+        img.addEventListener("error", tick, { once: true });
+      }
+    });
+  };
+
+  const triggerPrint = () => {
+    waitForImages(() => {
+      try {
+        win.focus();
+        win.print();
+      } catch {
+        cleanup();
+        openPrintPopup(html);
+      }
+    });
+  };
+
+  // Delay cleanup so the dialog is not torn down while still open (Chrome quirk).
+  win.onafterprint = () => setTimeout(cleanup, 2000);
+
+  win.addEventListener("load", () => setTimeout(triggerPrint, 150), { once: true });
+}
+
+/** Fallback when iframe printing is blocked — tab stays open until the user closes it. */
+function openPrintPopup(html: string): void {
+  const w = window.open("", "_blank");
+  if (!w) return;
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+  w.addEventListener(
+    "load",
+    () => {
+      const imgs = Array.from(w.document.querySelectorAll("img"));
+      const print = () => {
+        w.focus();
+        w.print();
+      };
+      if (imgs.length === 0) {
+        setTimeout(print, 150);
+        return;
+      }
+      let done = 0;
+      const tick = () => {
+        done += 1;
+        if (done >= imgs.length) setTimeout(print, 150);
+      };
+      imgs.forEach((img) => {
+        if (img.complete) tick();
+        else {
+          img.addEventListener("load", tick, { once: true });
+          img.addEventListener("error", tick, { once: true });
+        }
+      });
+    },
+    { once: true }
+  );
+}
+
 const formatMoney = (n: number) => Math.round(n * 100) / 100;
 
 const invoiceEsc = (s: string) =>
@@ -25,6 +165,7 @@ interface SaleForPrint {
   lastPaymentDate?: string;
   reissuedFromInvoiceId?: string;
   reissueSourceReturnId?: string;
+  notes?: string;
   items?: Array<{
     quantity: number;
     sellingPrice: number;
@@ -52,6 +193,7 @@ export function mapApiSaleToPrint(sale: Record<string, unknown>): SaleForPrint {
     total: Number(sale.total) || 0,
     paidAmount: Number(sale.paidAmount) || 0,
     remainingAmount: Number(sale.remainingAmount) || 0,
+    notes: sale.notes != null ? String(sale.notes) : undefined,
     items: products.map((p) => ({
       quantity: Number(p.quantity) || 0,
       sellingPrice: Number(p.price) || 0,
@@ -113,23 +255,101 @@ export function printDailySalesReport(
     </tbody>
   </table>
   <p class="totals">إجمالي المبيعات: ${formatMoney(gross)} — الصافي: ${formatMoney(net)}</p>
-  <script>window.onload=function(){window.print();window.close();}</script>
 </body></html>`;
 
-  const printWindow = window.open("", "_blank");
-  if (printWindow) {
-    printWindow.document.write(printContent);
-    printWindow.document.close();
-  }
+  openPrintDocument(printContent);
 }
 
-export function printSaleInvoice(sale: SaleForPrint, employeeName: string) {
+export function printDailySalesReceipt(
+  date: string,
+  summary: {
+    cash: number;
+    credit: number;
+    wallet: number;
+    netCash: number;
+    invoiceCount: number;
+    suspendedCount?: number;
+  }
+) {
+  const logoUrl = getInvoiceLogoUrl();
+  const printContent = `<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+  <meta charset="UTF-8">
+  <title>ملخص مبيعات ${invoiceEsc(date)}</title>
+  <style>
+    @page { margin: 0; size: 80mm auto; }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
+      background: #fff;
+      color: #000;
+      font-size: 11px;
+      line-height: 1.4;
+      padding: 8px 0;
+      width: 80mm;
+      margin: 0 auto;
+    }
+    @media print {
+      @page { margin: 0; size: 80mm auto; }
+      body { padding: 0; width: 80mm; }
+    }
+    .receipt { padding: 4px 8px; }
+    .receipt-header { text-align: center; padding-bottom: 6px; }
+    .receipt-logo-img { max-height: 52px; max-width: 100%; width: auto; height: auto; display: block; margin: 0 auto 4px; object-fit: contain; }
+    .receipt-company { font-size: 10px; color: #555; margin-top: 2px; }
+    .dash-divider { border: none; border-top: 1px dashed #000; margin: 6px 0; }
+    .receipt-title { text-align: center; font-weight: 700; font-size: 13px; padding: 4px 0; }
+    .meta { text-align: center; font-size: 10px; color: #555; margin-bottom: 4px; }
+    .summary { margin-top: 4px; }
+    .srow {
+      display: flex; justify-content: space-between;
+      padding: 3px 0; font-size: 11px;
+    }
+    .srow.net {
+      font-size: 14px; font-weight: 800; padding: 6px 0;
+      margin-top: 4px;
+      border-top: 2px solid #000;
+      border-bottom: 2px solid #000;
+    }
+    .receipt-footer { text-align: center; padding-top: 8px; font-size: 10px; color: #555; }
+  </style>
+</head>
+<body>
+  <div class="receipt">
+    <div class="receipt-header">
+      <img class="receipt-logo-img" src="${logoUrl}" alt="FLASHA" />
+      <div class="receipt-company">Turbo ERP System</div>
+    </div>
+    <hr class="dash-divider" />
+    <div class="receipt-title">ملخص مبيعات اليوم</div>
+    <p class="meta">التاريخ: ${invoiceEsc(date)}</p>
+    <hr class="dash-divider" />
+    <div class="summary">
+      <div class="srow"><span>عدد الفواتير</span><span>${summary.invoiceCount}</span></div>
+      ${summary.suspendedCount != null && summary.suspendedCount > 0 ? `<div class="srow"><span>فواتير معلقة</span><span>${summary.suspendedCount}</span></div>` : ""}
+      <div class="srow"><span>كاش</span><span>${formatMoney(summary.cash)} د.أ</span></div>
+      <div class="srow"><span>ذمة</span><span>${formatMoney(summary.credit)} د.أ</span></div>
+      <div class="srow"><span>محفظة</span><span>${formatMoney(summary.wallet)} د.أ</span></div>
+      <div class="srow net"><span>صافي الكاش</span><span>${formatMoney(summary.netCash)} د.أ</span></div>
+    </div>
+    <hr class="dash-divider" />
+    <div class="receipt-footer">FLASHA — ملخص يومي</div>
+  </div>
+</body>
+</html>`;
+
+  openPrintDocument(printContent);
+}
+
+export function printSaleInvoice(sale: SaleForPrint, employeeName?: string) {
   const invoiceDiscount = Number(sale.discount) || 0;
   const subtotalBeforeDiscount = (sale.items || []).reduce(
     (sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.sellingPrice) || 0),
     0
   );
 
+  const logoUrl = getInvoiceLogoUrl();
   const printContent = `
     <!DOCTYPE html>
     <html dir="rtl" lang="ar">
@@ -206,7 +426,7 @@ export function printSaleInvoice(sale: SaleForPrint, employeeName: string) {
     <body>
       <div class="receipt">
         <div class="receipt-header">
-          <img class="receipt-logo-img" src="/logonew.png" alt="FLASHA" />
+          <img class="receipt-logo-img" src="${logoUrl}" alt="FLASHA" />
           <div class="receipt-company">Turbo ERP System</div>
         </div>
         <hr class="dash-divider" />
@@ -221,10 +441,10 @@ export function printSaleInvoice(sale: SaleForPrint, employeeName: string) {
             <td class="info-label">العميل</td>
             <td class="info-value">${invoiceEsc(sale.customer?.name || "")}${sale.customer?.phone ? ` (${invoiceEsc(sale.customer.phone)})` : ""}</td>
           </tr>
-          <tr>
-            <td class="info-label">الكاشير</td>
+          ${employeeName ? `<tr>
+            <td class="info-label">المندوب</td>
             <td class="info-value">${invoiceEsc(employeeName)}</td>
-          </tr>
+          </tr>` : ""}
           <tr>
             <td class="info-label">التاريخ</td>
             <td class="info-value">${sale.date || ""}</td>
@@ -234,6 +454,13 @@ export function printSaleInvoice(sale: SaleForPrint, employeeName: string) {
             <td class="info-value">${sale.paymentType || ""}</td>
           </tr>
         </table>
+        ${sale.notes ? `
+        <hr class="dash-divider" />
+        <div style="font-size:10px;padding:2px 0;">
+          <div style="font-weight:600;margin-bottom:2px;">ملاحظات</div>
+          <div>${invoiceEsc(sale.notes)}</div>
+        </div>
+        ` : ""}
         ${sale.reissueSourceReturnId || sale.reissuedFromInvoiceId ? `
         <div class="reissue-banner">
           تقيد من أصل مرتجع
@@ -327,16 +554,9 @@ export function printSaleInvoice(sale: SaleForPrint, employeeName: string) {
           <div class="copy">فاتورة غير معتمدة</div>
         </div>
       </div>
-      <script>
-        window.onload = function() { window.print(); window.close(); };
-      </script>
     </body>
     </html>
   `;
 
-  const printWindow = window.open('', '_blank');
-  if (printWindow) {
-    printWindow.document.write(printContent);
-    printWindow.document.close();
-  }
+  openPrintDocument(printContent);
 }

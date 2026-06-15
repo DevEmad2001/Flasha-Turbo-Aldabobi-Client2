@@ -199,6 +199,15 @@ if (!isSqlServer && dbDialect !== 'sqlitecloud') {
   ensureColumn('customers', 'employeeName TEXT');
   ensureColumn('customer_requests', 'employeeId TEXT');
   ensureColumn('customer_requests', 'employeeName TEXT');
+  ensureColumn('sales', 'notes TEXT');
+  ensureColumn('sales', 'status TEXT');
+  ensureColumn('sales', 'customerRequestId TEXT');
+  ensureColumn('customer_requests', 'linkedSaleId TEXT');
+  ensureColumn('customer_requests', 'preparedAt TEXT');
+  ensureColumn('customer_requests', 'approvedAt TEXT');
+  ensureColumn('customer_requests', 'approvedBy TEXT');
+  ensureColumn('customer_requests', 'rejectionReason TEXT');
+  ensureColumn('customer_requests', 'preparedProducts TEXT');
 }
 // SQL Server: عمود mainStockSale يُضاف داخل database-sqlserver.js بعد pool.connect() — لا تستدعِ ensureColumn هنا.
 
@@ -213,7 +222,10 @@ function pickSaleColumnCI(row, nameLower) {
 /** 1 = خُصم من المخزون العام (products.stock)، 0 = من مخزون الموظف */
 function saleUsedMainStock(row) {
   const v = pickSaleColumnCI(row, 'mainstocksale') ?? row?.mainStockSale;
-  return Number(v) === 1;
+  if (v != null && String(v).trim() !== '') {
+    return Number(v) === 1;
+  }
+  return false;
 }
 
 /** حقول الفاتورة الناتجة عن مرتجع جزئي — توحيد إلى camelCase */
@@ -366,6 +378,38 @@ const SESSION_IDLE_KEY = 'session_idle_timeout_minutes';
 const DEFAULT_SESSION_IDLE_MINUTES = 3;
 const MAX_SESSION_IDLE_MINUTES = 24 * 60;
 
+// Configurable invoice/receipt logo (requirement #15). Stored in app_settings so it can be
+// changed from settings without a code deploy. Frontend falls back to this default if unset.
+const INVOICE_LOGO_KEY = 'invoice_logo_url';
+const DEFAULT_INVOICE_LOGO_URL = '/logorepictnew.png';
+
+function fetchInvoiceLogoUrl(callback) {
+  db.get(
+    'SELECT setting_value FROM app_settings WHERE setting_key = ?',
+    [INVOICE_LOGO_KEY],
+    (err, row) => {
+      if (err) {
+        console.warn('[app-settings] read invoice logo:', err.message);
+        return callback(null, DEFAULT_INVOICE_LOGO_URL);
+      }
+      const val = pickAppSettingValue(row);
+      callback(null, val && String(val).trim() ? String(val).trim() : DEFAULT_INVOICE_LOGO_URL);
+    }
+  );
+}
+
+function setInvoiceLogoUrlValue(url, callback) {
+  const val = String(url || '').trim() || DEFAULT_INVOICE_LOGO_URL;
+  db.get('SELECT setting_key FROM app_settings WHERE setting_key = ?', [INVOICE_LOGO_KEY], (err, row) => {
+    if (err) return callback(err);
+    if (row) {
+      db.run('UPDATE app_settings SET setting_value = ? WHERE setting_key = ?', [val, INVOICE_LOGO_KEY], (e) => callback(e, val));
+    } else {
+      db.run('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)', [INVOICE_LOGO_KEY, val], (e) => callback(e, val));
+    }
+  });
+}
+
 function pickAppSettingValue(row) {
   if (!row || typeof row !== 'object') return undefined;
   return row.setting_value ?? row.SETTING_VALUE ?? row['setting_value'];
@@ -493,19 +537,49 @@ function actorEmployeeFields(req, managePermission) {
 app.get('/app-settings', (req, res) => {
   fetchSessionIdleMinutes((err, minutes) => {
     if (err) return res.status(500).json({ error: err.message });
-    res.json({ sessionIdleTimeoutMinutes: minutes });
+    fetchInvoiceLogoUrl((logoErr, invoiceLogoUrl) => {
+      if (logoErr) return res.status(500).json({ error: logoErr.message });
+      res.json({ sessionIdleTimeoutMinutes: minutes, invoiceLogoUrl });
+    });
   });
 });
 
 app.put('/app-settings', (req, res) => {
-  const { sessionIdleTimeoutMinutes } = req.body || {};
+  const { sessionIdleTimeoutMinutes, invoiceLogoUrl } = req.body || {};
+
+  const finish = (savedLogo) => {
+    fetchInvoiceLogoUrl((logoErr, currentLogo) => {
+      fetchSessionIdleMinutes((idleErr, minutes) => {
+        res.json({
+          sessionIdleTimeoutMinutes: minutes,
+          invoiceLogoUrl: savedLogo ?? currentLogo,
+        });
+      });
+    });
+  };
+
+  const maybeSaveLogo = (next) => {
+    if (invoiceLogoUrl === undefined) return next(null);
+    if (typeof invoiceLogoUrl !== 'string' || invoiceLogoUrl.length > 2048) {
+      return res.status(400).json({ error: 'invoiceLogoUrl must be a string (max 2048 chars)' });
+    }
+    setInvoiceLogoUrlValue(invoiceLogoUrl, (err, saved) => {
+      if (err) return res.status(500).json({ error: err.message });
+      next(saved);
+    });
+  };
+
+  if (sessionIdleTimeoutMinutes === undefined) {
+    return maybeSaveLogo((savedLogo) => finish(savedLogo));
+  }
+
   const n = parseInt(String(sessionIdleTimeoutMinutes), 10);
   if (!Number.isFinite(n) || n < 1 || n > MAX_SESSION_IDLE_MINUTES) {
     return res.status(400).json({ error: `sessionIdleTimeoutMinutes must be 1-${MAX_SESSION_IDLE_MINUTES}` });
   }
   setSessionIdleMinutesValue(n, (err) => {
     if (err) return res.status(500).json({ error: err.message });
-    res.json({ sessionIdleTimeoutMinutes: n });
+    maybeSaveLogo((savedLogo) => finish(savedLogo));
   });
 });
 
@@ -532,16 +606,33 @@ app.post('/login', (req, res) => {
 
       fetchSessionIdleMinutes((e2, sessionIdleTimeoutMinutes) => {
         if (e2) console.warn('[login] session idle default:', e2.message);
-        res.json({
-          id: String(row.id),
-          name: row.name,
-          username: row.username,
-          role: row.role,
-          permissions: permissions,
-          token: issueToken(row.id),
-          sessionIdleTimeoutMinutes: sessionIdleTimeoutMinutes ?? DEFAULT_SESSION_IDLE_MINUTES,
+        fetchInvoiceLogoUrl((e3, invoiceLogoUrl) => {
+          if (e3) console.warn('[login] invoice logo default:', e3.message);
+          res.json({
+            id: String(row.id),
+            name: row.name,
+            username: row.username,
+            role: row.role,
+            permissions: permissions,
+            token: issueToken(row.id),
+            sessionIdleTimeoutMinutes: sessionIdleTimeoutMinutes ?? DEFAULT_SESSION_IDLE_MINUTES,
+            invoiceLogoUrl: invoiceLogoUrl ?? DEFAULT_INVOICE_LOGO_URL,
+          });
         });
       });
+    });
+  });
+});
+
+app.get('/me', (req, res) => {
+  fetchInvoiceLogoUrl((logoErr, invoiceLogoUrl) => {
+    res.json({
+      id: req.auth.id,
+      name: req.auth.name,
+      username: req.auth.username,
+      role: req.auth.role,
+      permissions: req.auth.permissions || [],
+      invoiceLogoUrl: invoiceLogoUrl ?? DEFAULT_INVOICE_LOGO_URL,
     });
   });
 });
@@ -641,6 +732,33 @@ app.get('/products', (req, res) => {
       versions: row.versions ? JSON.parse(row.versions) : []
     }));
     res.json(products);
+  });
+});
+
+// GET /products/stock-summary — مخزون رئيسي + موظفين لكل منتج
+app.get('/products/stock-summary', (req, res) => {
+  const sql = `
+    SELECT
+      CAST(p.id AS TEXT) AS productId,
+      COALESCE(p.stock, 0) AS mainStock,
+      COALESCE(ew.employeeStock, 0) AS employeeStock,
+      COALESCE(p.stock, 0) + COALESCE(ew.employeeStock, 0) AS totalStock
+    FROM products p
+    LEFT JOIN (
+      SELECT productId, SUM(quantity) AS employeeStock
+      FROM employee_warehouses
+      WHERE quantity > 0 AND COALESCE(productId, '') NOT LIKE 'ext:%'
+      GROUP BY productId
+    ) ew ON CAST(p.id AS TEXT) = CAST(ew.productId AS TEXT)
+  `;
+  db.all(sql, [], (err, rows) => {
+    if (err) return res.status(400).json({ error: err.message });
+    res.json((rows || []).map((r) => ({
+      productId: String(r.productId),
+      mainStock: Number(r.mainStock) || 0,
+      employeeStock: Number(r.employeeStock) || 0,
+      totalStock: Number(r.totalStock) || 0,
+    })));
   });
 });
 
@@ -1124,6 +1242,8 @@ app.get('/sales/daily-summary', (req, res) => {
       : new Date().toISOString().slice(0, 10);
   const dayPrefix = `${date}%`;
   const cancelled = "status IS NULL OR (status != 'cancelled' AND status != 'ملغي')";
+  /** للإجماليات: تُعرض الفواتير المعلقة للرؤية لكن لا تُحسب حتى الإكمال */
+  const countableOnly = `${cancelled} AND COALESCE(status, '') NOT IN ('suspended', 'pending_approval')`;
   const scopedId = resolveEmployeeListScope(req, 'manage_sales');
   const salesScope = sqlEmployeeMatch('employeeId', scopedId, { leading: 'AND' });
   const returnsScope = sqlEmployeeMatch('r.employeeId', scopedId, { leading: 'AND' });
@@ -1135,13 +1255,13 @@ app.get('/sales/daily-summary', (req, res) => {
       COALESCE(SUM(COALESCE(discount, 0)), 0) AS totalDiscounts,
       COALESCE(SUM(COALESCE(paidAmount, 0)), 0) AS totalPaid
     FROM sales
-    WHERE createdAt LIKE ? AND (${cancelled})${salesScope.sql}
+    WHERE createdAt LIKE ? AND (${countableOnly})${salesScope.sql}
   `;
 
   const paymentSql = `
     SELECT COALESCE(paymentMethod, 'unknown') AS method, COUNT(*) AS cnt, COALESCE(SUM(COALESCE(total, 0)), 0) AS amount
     FROM sales
-    WHERE createdAt LIKE ? AND (${cancelled})${salesScope.sql}
+    WHERE createdAt LIKE ? AND (${countableOnly})${salesScope.sql}
     GROUP BY COALESCE(paymentMethod, 'unknown')
   `;
 
@@ -1149,7 +1269,7 @@ app.get('/sales/daily-summary', (req, res) => {
     SELECT si.productId, si.productName, COALESCE(SUM(si.quantity), 0) AS qty, COALESCE(SUM(si.quantity * si.price), 0) AS revenue
     FROM sale_items si
     INNER JOIN sales s ON s.id = si.saleId
-    WHERE s.createdAt LIKE ? AND (${cancelled})${sqlEmployeeMatch('s.employeeId', scopedId, { leading: 'AND' }).sql}
+    WHERE s.createdAt LIKE ? AND (${countableOnly.replace(/status/g, 's.status')})${sqlEmployeeMatch('s.employeeId', scopedId, { leading: 'AND' }).sql}
     GROUP BY si.productId, si.productName
     ORDER BY qty DESC
   `;
@@ -1265,11 +1385,19 @@ app.post('/sales', (req, res) => {
     discount_percentage,
     discount_amount,
     final_total,
+    status: bodyStatus,
+    notes,
+    customerRequestId,
+    skipStockDeduction,
   } = req.body;
   const createdTs = createdAt || new Date().toISOString();
   const paid = Number(paidAmount) || 0;
   const rem = Number(remainingAmount) || 0;
   const initLastPay = lastPaymentDate || (paid > 0 ? createdTs : null);
+  const saleStatus = bodyStatus || (paymentMethod === 'suspended' ? 'suspended' : null);
+  const shouldSkipStock =
+    skipStockDeduction === true ||
+    saleStatus === 'pending_approval';
 
   // Validate discount server-side (frontend does the calculation)
   const pct = Math.max(0, Math.min(100, Number(discount_percentage) || 0));
@@ -1284,10 +1412,10 @@ app.post('/sales', (req, res) => {
       const sellerIsAdmin = isAdminEmployeeRole(empRow?.role);
 
       const mainFlag = sellerIsAdmin ? 1 : 0;
-      const sql = `INSERT INTO sales (total, discount, paymentMethod, paidAmount, remainingAmount, employeeId, employeeName, customerId, customerName, createdAt, dueDate, lastPaymentDate, mainStockSale, discount_percentage, discount_amount, final_total) 
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+      const sql = `INSERT INTO sales (total, discount, paymentMethod, paidAmount, remainingAmount, status, employeeId, employeeName, customerId, customerName, createdAt, dueDate, lastPaymentDate, mainStockSale, discount_percentage, discount_amount, final_total, notes, customerRequestId) 
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
-      db.run(sql, [total, discount, paymentMethod, paid, rem, employeeId, employeeName, customerId, customerName, createdTs, dueDate || null, initLastPay, mainFlag, pct, dbDiscountAmount, dbFinalTotal], function (err) {
+      db.run(sql, [total, discount, paymentMethod, paid, rem, saleStatus, employeeId, employeeName, customerId, customerName, createdTs, dueDate || null, initLastPay, mainFlag, pct, dbDiscountAmount, dbFinalTotal, notes || null, customerRequestId || null], function (err) {
         if (err) return res.status(400).json({ error: err.message });
 
         const saleId = this.lastID;
@@ -1383,6 +1511,12 @@ app.post('/sales', (req, res) => {
                 }
               };
 
+              if (shouldSkipStock) {
+                db.run('COMMIT');
+                insertNotification(db, 'system', 'بيع جديد', 'New Sale', `فاتورة #${saleId} - إجمالي ${total}`, `Invoice #${saleId} - Total ${total}`, 'medium', String(saleId), null);
+                return res.json({ id: String(saleId), ...req.body, status: saleStatus });
+              }
+
               products.forEach((p) => {
                 applySaleStockDeduction(employeeId, p.productId, p.quantity, sellerIsAdmin, done);
               });
@@ -1400,7 +1534,7 @@ app.post('/sales', (req, res) => {
 
 // PUT /sales/:id
 app.put('/sales/:id', (req, res) => {
-  const { total, discount, paymentMethod, paidAmount, remainingAmount, status, products, customerId, customerName, employeeId, employeeName, dueDate, lastPaymentDate } = req.body;
+  const { total, discount, paymentMethod, paidAmount, remainingAmount, status, products, customerId, customerName, employeeId, employeeName, dueDate, lastPaymentDate, notes } = req.body;
 
   const updateSql = `UPDATE sales SET 
     total = COALESCE(?, total), 
@@ -1414,7 +1548,8 @@ app.put('/sales/:id', (req, res) => {
     employeeId = COALESCE(?, employeeId),
     employeeName = COALESCE(?, employeeName),
     dueDate = COALESCE(?, dueDate),
-    lastPaymentDate = COALESCE(?, lastPaymentDate)
+    lastPaymentDate = COALESCE(?, lastPaymentDate),
+    notes = COALESCE(?, notes)
     WHERE id = ?`;
 
   db.serialize(() => {
@@ -1456,6 +1591,7 @@ app.put('/sales/:id', (req, res) => {
             employeeName,
             dueDate !== undefined ? dueDate : null,
             lastPaymentDate || null,
+            notes !== undefined ? notes : null,
             req.params.id,
           ],
           function (err) {
@@ -1592,6 +1728,67 @@ app.put('/sales/:id', (req, res) => {
   });
 });
 
+app.post('/sales/:id/cancel-suspended', (req, res) => {
+  const saleId = req.params.id;
+  db.get('SELECT * FROM sales WHERE id = ?', [saleId], (err, sale) => {
+    if (err) return res.status(400).json({ error: err.message });
+    if (!sale) return res.status(404).json({ error: 'الفاتورة غير موجودة' });
+    if (String(sale.status || '').trim() !== 'suspended') {
+      return res.status(400).json({ error: 'يمكن إلغاء الفواتير المعلقة فقط' });
+    }
+    if (!enforceEmployeeOwner(req, res, sale.employeeId, 'manage_sales')) return;
+
+    db.all('SELECT * FROM sale_items WHERE saleId = ?', [saleId], (itemsErr, items) => {
+      if (itemsErr) return res.status(400).json({ error: itemsErr.message });
+
+      const useMain = saleUsedMainStock(sale);
+      const invItems = items || [];
+
+      db.serialize(() => {
+        db.run('BEGIN TRANSACTION');
+
+        const markCancelled = () => {
+          db.run(
+            `UPDATE sales SET status = 'cancelled', paymentMethod = 'suspended', remainingAmount = 0, paidAmount = 0 WHERE id = ?`,
+            [saleId],
+            function (updErr) {
+              if (updErr) {
+                db.run('ROLLBACK');
+                return res.status(400).json({ error: updErr.message });
+              }
+              db.run('COMMIT');
+              db.get('SELECT * FROM sales WHERE id = ?', [saleId], (gErr, row) => {
+                if (gErr) return res.status(500).json({ error: gErr.message });
+                res.json({
+                  ...normalizeSaleReissueFields(row),
+                  stockRestoredTo: useMain ? 'main' : 'employee',
+                });
+              });
+            }
+          );
+        };
+
+        if (invItems.length === 0) return markCancelled();
+
+        let pend = invItems.length;
+        let failed = false;
+        invItems.forEach((it) => {
+          restoreSaleStockForItem(sale.employeeId, it.productId, it.quantity, useMain, (eInv) => {
+            if (failed) return;
+            if (eInv) {
+              failed = true;
+              db.run('ROLLBACK');
+              return res.status(400).json({ error: eInv.message });
+            }
+            pend -= 1;
+            if (pend === 0) markCancelled();
+          });
+        });
+      });
+    });
+  });
+});
+
 app.delete('/sales/:id', (req, res) => {
   const saleId = req.params.id;
   
@@ -1638,7 +1835,15 @@ app.delete('/sales/:id', (req, res) => {
                 const cleanupNext = () => {
                   const useMain = saleUsedMainStock(sale);
                   const invItems = items || [];
-                  let pendInv = invItems.length;
+                  const saleStatus = String(sale.status || '').trim();
+                  // Stock must be restored on delete ONLY if it is still deducted at this point.
+                  // - 'pending_approval' (customer orders) never deducted stock -> nothing to restore.
+                  // - 'cancelled'/'ملغي' (e.g. a previously cancelled suspended invoice) already had
+                  //   its stock restored by /sales/:id/cancel-suspended -> restoring again would create
+                  //   phantom inventory (double-restore). See Audit #1.
+                  const alreadyRestored = saleStatus === 'cancelled' || saleStatus === 'ملغي';
+                  const stockWasDeducted = saleStatus !== 'pending_approval' && !alreadyRestored;
+                  let pendInv = stockWasDeducted ? invItems.length : 0;
 
                   const deleteSaleRows = () => {
                     db.run('DELETE FROM sale_payments WHERE saleId = ?', [saleId], (ePay) => {
@@ -1901,7 +2106,11 @@ const getEmployeeProductStock = (employeeId, productId) => {
       // 3. مرتجع العميل يذهب للمستودع الرئيسي وليس لمخزون الموظف (لا يُضاف للموظف)
       `SELECT 0 as total`,
       // 4. Sales (-)
-      `SELECT SUM(quantity) as total FROM sale_items si JOIN sales s ON s.id = si.saleId WHERE s.employeeId = ? AND si.productId = ? AND s.status != 'مرفوض' AND COALESCE(s.status, '') NOT IN ('cancelled', 'ملغي')`,
+      // NOTE: 'pending_approval' (customer orders awaiting approval) NEVER deducts physical stock
+      //       (see shouldSkipStock in POST /sales and prepare-invoice), so it must NOT be subtracted
+      //       here or recompute/transfer validation would understate employee stock. 'suspended'
+      //       invoices DO live-deduct employee stock, so they remain subtracted. See Audit #1.
+      `SELECT SUM(quantity) as total FROM sale_items si JOIN sales s ON s.id = si.saleId WHERE s.employeeId = ? AND si.productId = ? AND s.status != 'مرفوض' AND COALESCE(s.status, '') NOT IN ('cancelled', 'ملغي', 'pending_approval')`,
       // 5. Transfers OUT (-)
       `SELECT SUM(quantity) as total FROM transfer_items ti JOIN transfers t ON t.id = ti.transferId WHERE t.fromEmployeeId = ? AND ti.productId = ? AND t.status = 'مكتمل'`,
       // 6. Returns to Warehouse (-)
@@ -2054,6 +2263,21 @@ const upsertEmployeeWarehouseFromProduct = (employeeId, productId, quantity, cb)
       VALUES (source.employeeId, source.productId, source.quantity, source.cost, source.priceVip, source.priceMid, source.priceLow);
   `;
   db.run(sql, [employeeId, productId, quantity, String(productId)], (err) => cb(err));
+};
+
+const restoreEmployeeWarehouseQuantity = (employeeId, productId, qty, cb) => {
+  const eid = String(employeeId || '').trim();
+  const pid = String(productId || '').trim();
+  const q = Math.abs(Number(qty) || 0);
+  if (!eid || !pid || q === 0) return cb(null);
+
+  const addSql = `UPDATE employee_warehouses SET quantity = COALESCE(quantity, 0) + ?
+    WHERE ${sqlTextEq('employeeId')} AND ${sqlTextEq('productId')}`;
+  db.run(addSql, [q, eid, pid], function (updErr) {
+    if (updErr) return cb(updErr);
+    if (this.changes > 0) return cb(null);
+    upsertEmployeeWarehouseFromProduct(eid, pid, q, cb);
+  });
 };
 
 const upsertEmployeeWarehouseSnapshot = (employeeId, productId, quantity, cost, priceVip, priceMid, priceLow, cb) => {
@@ -2262,13 +2486,16 @@ const processSaleExchangeItem = (ctx, cb) => {
     );
   };
 
-  readEmployeeWarehouseQty(warehouseEmployeeId, pid, (whErr, available) => {
+    readEmployeeWarehouseQty(warehouseEmployeeId, pid, (whErr, available) => {
     if (whErr) return cb(whErr);
     if (qty > available) {
       const who = actorIsAdmin ? 'مستودع البائع' : 'مستودعك';
       return cb(new Error(`الكمية غير متوفرة في ${who} (المتوفر: ${available})`));
     }
-    applyEmployeeWarehouseDelta(warehouseEmployeeId, pid, -qty, (dedErr) => {
+    const deduct = isExt
+      ? (emp, p, q, c) => applyEmployeeWarehouseExtDelta(emp, p, q, c)
+      : (emp, p, q, c) => applyEmployeeWarehouseDelta(emp, p, q, c);
+    deduct(warehouseEmployeeId, pid, -qty, (dedErr) => {
       if (dedErr) {
         const who = actorIsAdmin ? 'مستودع البائع' : 'مستودعك';
         return cb(new Error(`الكمية غير متوفرة في ${who}`));
@@ -2742,7 +2969,7 @@ const restoreSaleStockForItem = (employeeId, productId, qty, useMainWarehouse, c
   if (useMainWarehouse) {
     return restoreMainWarehouseProductStock(pid, q, cb);
   }
-  return applyEmployeeWarehouseDelta(employeeId, pid, q, cb);
+  return restoreEmployeeWarehouseQuantity(employeeId, pid, q, cb);
 };
 
 // External inventory (`ext:<external_purchase_id>`) is not a row in `products`, so `applyEmployeeWarehouseDelta` cannot upsert it.
@@ -2829,6 +3056,37 @@ const seedExternalPurchaseToEmployeeWarehouse = (employeeId, extPid, quantity, c
   });
 };
 
+const isExtProductId = (productId) => String(productId || '').trim().toLowerCase().startsWith('ext:');
+
+const getEmployeeAvailableQty = (employeeId, productId) => {
+  const pid = String(productId || '').trim();
+  if (isExtProductId(pid)) {
+    return new Promise((resolve, reject) => {
+      readEmployeeWarehouseQty(employeeId, pid, (err, qty) => {
+        if (err) reject(err);
+        else resolve(Number(qty) || 0);
+      });
+    });
+  }
+  return getEmployeeProductStock(employeeId, productId);
+};
+
+const applyEmployeeStockDelta = (employeeId, productId, delta, cb) => {
+  const pid = String(productId || '').trim();
+  if (isExtProductId(pid)) {
+    return applyEmployeeWarehouseExtDelta(employeeId, pid, delta, cb);
+  }
+  return applyEmployeeWarehouseDelta(employeeId, pid, delta, cb);
+};
+
+const canManageExternalPurchaseScope = (req) =>
+  canManageScope(req, 'manage_external_purchase') || authPermissions(req).includes('edit_external_purchase');
+
+const isExternalPurchaseAwaitingApproval = (status) => {
+  const st = String(status || '').trim();
+  return st === 'معلق' || st === 'قيد التنفيذ';
+};
+
 const recomputeEmployeeWarehouses = () => {
   return new Promise((resolve, reject) => {
     db.run('DELETE FROM employee_warehouses', [], (clearErr) => {
@@ -2881,6 +3139,11 @@ app.get('/employee-warehouses', (req, res) => {
   let employeeId = req.query.employeeId;
   if (employeeId != null && (typeof employeeId !== 'string' || employeeId === '[object Object]' || employeeId === '')) {
     employeeId = undefined;
+  }
+
+  const scopedId = resolveEmployeeListScope(req, 'manage_employee_warehouses');
+  if (scopedId && !employeeId) {
+    employeeId = scopedId;
   }
 
   // First get ALL employees so new employees appear even with no products
@@ -2998,7 +3261,7 @@ app.get('/employee-warehouses', (req, res) => {
         JOIN sales s ON s.id = si.saleId
         LEFT JOIN products p ON CAST(p.id AS TEXT) = CAST(si.productId AS TEXT) AND CAST(si.productId AS TEXT) NOT LIKE 'ext:%'
         WHERE s.employeeId IN (${empIds.map(() => '?').join(',')})
-          AND COALESCE(s.status, '') NOT IN ('cancelled', 'ملغي')
+          AND COALESCE(s.status, '') NOT IN ('cancelled', 'ملغي', 'suspended', 'pending_approval')
       `;
       db.all(soldSql, empIds, (err2, soldRows) => {
         if (err2) {
@@ -3027,6 +3290,37 @@ app.get('/employee-warehouses', (req, res) => {
             }
           });
         }
+        const suspendedSql = `
+          SELECT s.employeeId, s.id as saleId, si.productId, si.productName, si.quantity, si.price, si.cost, s.createdAt,
+                 p.image as productImage
+          FROM sale_items si
+          JOIN sales s ON s.id = si.saleId
+          LEFT JOIN products p ON CAST(p.id AS TEXT) = CAST(si.productId AS TEXT) AND CAST(si.productId AS TEXT) NOT LIKE 'ext:%'
+          WHERE s.employeeId IN (${empIds.map(() => '?').join(',')})
+            AND COALESCE(s.status, '') = 'suspended'
+        `;
+        db.all(suspendedSql, empIds, (errSuspended, suspendedRows) => {
+          if (errSuspended) {
+            console.error('employee-warehouses suspended query error:', errSuspended.message);
+          }
+          (suspendedRows || []).forEach((sr) => {
+            const eid = String(sr.employeeId);
+            if (!byEmployee[eid]) return;
+            if (String(sr.productId || '').startsWith('ext:')) return;
+            byEmployee[eid].products.push({
+              id: `suspended-${eid}-${sr.productId}-${sr.saleId || ''}`,
+              productId: String(sr.productId),
+              nameAr: sr.productName,
+              nameEn: sr.productName,
+              image: sr.productImage || null,
+              quantity: sr.quantity || 0,
+              withdrawDate: (sr.createdAt || '').split('T')[0],
+              status: 'suspended',
+              costPrice: Number(sr.cost) || 0,
+              soldPrice: Number(sr.price) || null,
+              saleId: sr.saleId != null ? String(sr.saleId) : null,
+            });
+          });
         const extWarehouseSql = `
           SELECT employeeId, productId, quantity, cost, priceVip, priceMid, priceLow
           FROM employee_warehouses
@@ -3109,6 +3403,7 @@ app.get('/employee-warehouses', (req, res) => {
 
             sendResponse();
           });
+        });
         });
       });
     });
@@ -3217,11 +3512,11 @@ app.get('/employees/:id/withdrawn-summary', (req, res) => {
   });
 });
 
-// Get products available for sale for an employee (stock > 0)
+// Get products available for sale for an employee (stock > 0) — includes external purchase lots (ext:*)
 app.get('/employees/:id/available-products', (req, res) => {
   const employeeId = req.params.id;
 
-  const sql = `
+  const regularSql = `
     SELECT
       p.*,
       ew.quantity as availableStock
@@ -3231,13 +3526,55 @@ app.get('/employees/:id/available-products', (req, res) => {
       AND COALESCE(ew.quantity, 0) > 0
     ORDER BY p.name ASC
   `;
-  db.all(sql, [employeeId], (err, products) => {
+
+  db.all(regularSql, [employeeId], (err, products) => {
     if (err) return res.status(400).json({ error: err.message });
-    res.json((products || []).map((product) => ({
+
+    const regular = (products || []).map((product) => ({
       ...product,
       id: String(product.id),
       availableStock: Number(product.availableStock) || 0,
-    })));
+    }));
+
+    const extSql = `
+      SELECT ew.productId, ew.quantity, ew.cost, ew.priceMid
+      FROM employee_warehouses ew
+      WHERE CAST(ew.employeeId AS ${SQL_CAST_TEXT}) = CAST(? AS ${SQL_CAST_TEXT})
+        AND CAST(ew.productId AS ${SQL_CAST_TEXT}) LIKE 'ext:%'
+        AND COALESCE(ew.quantity, 0) > 0
+    `;
+    db.all(extSql, [employeeId], (extErr, extRows) => {
+      if (extErr) return res.status(400).json({ error: extErr.message });
+      if (!extRows || extRows.length === 0) return res.json(regular);
+
+      const purchaseIds = extRows.map((r) => String(r.productId || '').replace(/^ext:/i, '').trim()).filter(Boolean);
+      if (purchaseIds.length === 0) return res.json(regular);
+
+      const placeholders = purchaseIds.map(() => '?').join(',');
+      db.all(
+        `SELECT id, productName, priceMin, priceMid FROM external_purchases WHERE id IN (${placeholders})`,
+        purchaseIds,
+        (pErr, purchases) => {
+          if (pErr) return res.status(400).json({ error: pErr.message });
+          const byId = new Map((purchases || []).map((p) => [String(p.id), p]));
+          const extProducts = extRows.map((row) => {
+            const pid = String(row.productId || '').trim();
+            const purchaseId = pid.replace(/^ext:/i, '').trim();
+            const purchase = byId.get(purchaseId);
+            const name = purchase?.productName || `شراء خارجي #${purchaseId}`;
+            return {
+              id: pid,
+              name,
+              cost: Number(row.cost ?? purchase?.priceMin) || 0,
+              price: Number(row.priceMid ?? purchase?.priceMid) || 0,
+              availableStock: Number(row.quantity) || 0,
+              isExternal: true,
+            };
+          });
+          res.json([...regular, ...extProducts].sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar')));
+        }
+      );
+    });
   });
 });
 
@@ -3292,7 +3629,7 @@ app.post('/transfers', async (req, res) => {
       for (const p of products) {
         // If status is 'مكتمل' or even for 'طلب', we should check if they HAVE the stock.
         // Even for a request, it makes sense to validate availability.
-        const currentStock = await getEmployeeProductStock(fromEmployeeId, p.productId);
+        const currentStock = await getEmployeeAvailableQty(fromEmployeeId, p.productId);
         if (currentStock < p.quantity) {
            return res.status(400).json({ error: `Insufficient stock for ${p.name || 'Product'}. Available: ${currentStock}, Requested: ${p.quantity}` });
         }
@@ -3357,7 +3694,7 @@ app.patch('/transfers/:id/status', (req, res) => {
         
         try {
           for (const item of items) {
-             const currentStock = await getEmployeeProductStock(transfer.fromEmployeeId, item.productId);
+             const currentStock = await getEmployeeAvailableQty(transfer.fromEmployeeId, item.productId);
              if (currentStock < item.quantity) {
                  return res.status(400).json({ error: `Cannot complete transfer. Insufficient stock for ${item.name}. Available: ${currentStock}` });
              }
@@ -3397,8 +3734,8 @@ app.patch('/transfers/:id/status', (req, res) => {
               };
 
               items.forEach((item) => {
-                applyEmployeeWarehouseDelta(transfer.fromEmployeeId, item.productId, -Math.abs(item.quantity || 0), done);
-                applyEmployeeWarehouseDelta(transfer.toEmployeeId, item.productId, Math.abs(item.quantity || 0), done);
+                applyEmployeeStockDelta(transfer.fromEmployeeId, item.productId, -Math.abs(item.quantity || 0), done);
+                applyEmployeeStockDelta(transfer.toEmployeeId, item.productId, Math.abs(item.quantity || 0), done);
               });
             });
           });
@@ -4264,9 +4601,46 @@ app.patch('/returns/:id/status', (req, res) => {
               items.forEach((item) => {
                 const pid = String(item.productId || '').trim();
                 const qty = Math.abs(Number(item.quantity) || 0);
-                if (!pid || qty <= 0 || pid.toLowerCase().startsWith('ext:')) {
+                if (!pid || qty <= 0) {
                   pending--;
                   if (pending === 0) return next(firstDamageErr);
+                  return;
+                }
+                if (pid.toLowerCase().startsWith('ext:')) {
+                  const empId = String(retRow.employeeId || '');
+                  const extId = pid.replace(/^ext:/i, '').trim();
+                  applyEmployeeWarehouseExtDelta(empId, pid, -qty, (dedErr) => {
+                    if (dedErr && !firstDamageErr) firstDamageErr = dedErr;
+                    db.get(
+                      'SELECT productName, priceMin FROM external_purchases WHERE id = ?',
+                      [extId],
+                      (extErr, extRow) => {
+                        if (extErr && !firstDamageErr) firstDamageErr = extErr;
+                        const unitPrice = Number(extRow?.priceMin) || 0;
+                        recordDamageAuditTrail(
+                          {
+                            productId: pid,
+                            productName: item.productName || extRow?.productName || pid,
+                            quantity: qty,
+                            unitPrice,
+                            reason: damageReason,
+                            sourceType: DAMAGE_SOURCE_RETURN,
+                            sourceId: String(returnId),
+                            createdBy: retRow.employeeName || null,
+                            notes: `returnType=${retRow.returnType};exchange=1;ext=1`,
+                            employeeId: retRow.employeeId,
+                            employeeName: retRow.employeeName,
+                            createdAt: ts,
+                          },
+                          (dErr) => {
+                            if (dErr && !firstDamageErr) firstDamageErr = dErr;
+                            pending--;
+                            if (pending === 0) next(firstDamageErr);
+                          }
+                        );
+                      }
+                    );
+                  });
                   return;
                 }
                 resolveProductCostForDamage(pid, (costErr, unitPrice, resolvedName) => {
@@ -4298,6 +4672,10 @@ app.patch('/returns/:id/status', (req, res) => {
 
             const applyExchangeDeduction = (next) => {
               if (!isExchangeDamage || !items || !items.length) return next();
+              // Only customer ('عميل') exchange-returns deduct a REPLACEMENT unit here. For warehouse
+              // ('مستودعي') returns the item loop already deducted the employee stock once, so running
+              // this again double-counts the deduction. See Audit (returns/exchange double-deduct).
+              if (retRow.returnType !== 'عميل') return next();
               let pendingX = items.length;
               let firstXErr = null;
               const empId = String(retRow.employeeId || '');
@@ -4305,7 +4683,7 @@ app.patch('/returns/:id/status', (req, res) => {
               items.forEach((item) => {
                 const pid = String(item.productId || '').trim();
                 const qty = Math.abs(Number(item.quantity) || 0);
-                if (!pid || qty <= 0 || pid.toLowerCase().startsWith('ext:')) {
+                if (!pid || qty <= 0) {
                   pendingX--;
                   if (pendingX === 0) return next(firstXErr);
                   return;
@@ -4315,6 +4693,21 @@ app.patch('/returns/:id/status', (req, res) => {
                   pendingX--;
                   if (pendingX === 0) next(firstXErr);
                 };
+                if (pid.toLowerCase().startsWith('ext:')) {
+                  const deductExt = (targetEmpId) => {
+                    if (!targetEmpId) return doDeduct(null);
+                    applyEmployeeWarehouseExtDelta(targetEmpId, pid, -qty, doDeduct);
+                  };
+                  if (item.invoiceId) {
+                    db.get('SELECT employeeId FROM sales WHERE id = ?', [item.invoiceId], (saleErr, saleRow) => {
+                      if (saleErr) return deductExt(empId);
+                      deductExt(String(saleRow?.employeeId || empId));
+                    });
+                  } else {
+                    deductExt(empId);
+                  }
+                  return;
+                }
                 if (isAdmin) {
                   // Admin → deduct from main warehouse
                   const sql = `UPDATE products SET stock = COALESCE(stock, 0) - ? WHERE CAST(id AS TEXT) = CAST(? AS TEXT) AND COALESCE(stock, 0) >= ?`;
@@ -4563,31 +4956,42 @@ app.post('/external-purchases', (req, res) => {
     priceMin, priceVip, priceMid, priceLow, invoiceImage
   } = req.body;
   const actor = actorEmployeeFields(req, 'manage_external_purchase');
+  const canManage = canManageExternalPurchaseScope(req);
+  let finalStatus = status || 'معلق';
+  if (!canManage && finalStatus === 'مكتمل') {
+    finalStatus = 'معلق';
+  }
   const sql = `INSERT INTO external_purchases 
     (productName, quantity, totalCost, supplier, invoiceNumber, date, notes, status, employeeId, employeeName, priceMin, priceVip, priceMid, priceLow, invoiceImage) 
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
   db.run(sql, [
-    productName, quantity, totalCost, supplier, invoiceNumber, date, notes, status || 'معلق',
+    productName, quantity, totalCost, supplier, invoiceNumber, date, notes, finalStatus,
     actor.employeeId || null, actor.employeeName || null, priceMin || null, priceVip || null, priceMid || null, priceLow || null,
     invoiceImage || null
   ], function(err) {
     if (err) return res.status(400).json({ error: err.message });
     const newId = this.lastID;
-    const st = status || 'معلق';
-    if (st === 'مكتمل' && actor.employeeId) {
+    if (finalStatus === 'مكتمل' && actor.employeeId) {
       const pid = `ext:${newId}`;
       return seedExternalPurchaseToEmployeeWarehouse(String(actor.employeeId), pid, quantity, (e) => {
         if (e) return res.status(400).json({ error: e.message });
-        res.json({ id: String(newId), ...req.body });
+        res.json({ id: String(newId), ...req.body, status: finalStatus });
       });
     }
-    res.json({ id: String(newId), ...req.body });
+    res.json({ id: String(newId), ...req.body, status: finalStatus });
   });
 });
 
 app.put('/external-purchases/:id', (req, res) => {
   const { productName, quantity, totalCost, supplier, invoiceNumber, date, notes, status, employeeId, employeeName, priceMin, priceVip, priceMid, priceLow, invoiceImage, clearInvoice } = req.body;
   const finalInvoiceImage = clearInvoice ? null : invoiceImage;
+
+  if (status === 'مكتمل' || status === 'مرفوض') {
+    if (!canManageExternalPurchaseScope(req)) {
+      return res.status(403).json({ error: 'غير مصرح بتأكيد أو رفض عملية الشراء' });
+    }
+  }
+
   const sql = `UPDATE external_purchases SET 
     productName = COALESCE(?, productName),
     quantity = COALESCE(?, quantity),
@@ -4609,6 +5013,13 @@ app.put('/external-purchases/:id', (req, res) => {
   db.get('SELECT * FROM external_purchases WHERE id = ?', [req.params.id], (gErr, prev) => {
     if (gErr) return res.status(400).json({ error: gErr.message });
     if (!prev) return res.status(404).json({ error: 'Not found' });
+
+    if (!canManageExternalPurchaseScope(req)) {
+      if (!enforceEmployeeOwner(req, res, prev.employeeId, 'manage_external_purchase')) return;
+      if (!isExternalPurchaseAwaitingApproval(prev.status)) {
+        return res.status(403).json({ error: 'يمكن تعديل طلبات الشراء المعلقة فقط' });
+      }
+    }
 
     db.run(
       sql,
@@ -4671,10 +5082,34 @@ app.put('/external-purchases/:id', (req, res) => {
 });
 
 app.delete('/external-purchases/:id', (req, res) => {
-  const sql = 'DELETE FROM external_purchases WHERE id = ?';
-  db.run(sql, [req.params.id], function(err) {
-    if (err) return res.status(400).json({ error: err.message });
-    res.json({ message: 'Deleted', changes: this.changes });
+  db.get('SELECT * FROM external_purchases WHERE id = ?', [req.params.id], (gErr, row) => {
+    if (gErr) return res.status(400).json({ error: gErr.message });
+    if (!row) return res.status(404).json({ error: 'Not found' });
+
+    if (!canManageExternalPurchaseScope(req)) {
+      if (!enforceEmployeeOwner(req, res, row.employeeId, 'manage_external_purchase')) return;
+      if (!isExternalPurchaseAwaitingApproval(row.status)) {
+        return res.status(403).json({ error: 'يمكن حذف طلبات الشراء المعلقة فقط' });
+      }
+    }
+
+    const finishDelete = () => {
+      db.run('DELETE FROM external_purchases WHERE id = ?', [req.params.id], function(err) {
+        if (err) return res.status(400).json({ error: err.message });
+        res.json({ message: 'Deleted', changes: this.changes });
+      });
+    };
+
+    if (String(row.status || '') === 'مكتمل' && row.employeeId) {
+      const pid = `ext:${row.id}`;
+      const qty = Number(row.quantity) || 0;
+      return applyEmployeeWarehouseExtDelta(String(row.employeeId), pid, -qty, (dedErr) => {
+        if (dedErr) return res.status(400).json({ error: dedErr.message });
+        finishDelete();
+      });
+    }
+
+    finishDelete();
   });
 });
 
@@ -4747,7 +5182,8 @@ app.get('/customer-requests', (req, res) => {
       return {
         ...row,
         id: String(row.id),
-        imageUrls
+        imageUrls,
+        preparedProducts: row.preparedProducts ? (() => { try { return JSON.parse(row.preparedProducts); } catch { return row.preparedProducts; } })() : null,
       };
     }));
   });
@@ -4767,8 +5203,16 @@ app.post('/customer-requests', (req, res) => {
 });
 
 app.put('/customer-requests/:id', (req, res) => {
-  const { customerName, customerPhone, productDescription, quantity, notes, date, status, imageUrls } = req.body;
+  const { customerName, customerPhone, productDescription, quantity, notes, date, status, imageUrls, rejectionReason } = req.body;
   const imagesJson = imageUrls && Array.isArray(imageUrls) ? JSON.stringify(imageUrls) : null;
+  // Cancelling/rejecting a request via PUT must carry a reason (requirement #13: rejection reason
+  // is mandatory and visible to employees). The dedicated /reject endpoint already enforces this;
+  // this guard closes the alternate PUT-to-'ملغي' path.
+  const isCancelTransition = String(status || '').trim() === 'ملغي';
+  if (isCancelTransition && !String(rejectionReason || '').trim()) {
+    return res.status(400).json({ error: 'سبب الإلغاء/الرفض مطلوب' });
+  }
+  const rejReason = isCancelTransition ? String(rejectionReason).trim() : null;
   const applyUpdate = (requestedBy) => {
     const sql = `UPDATE customer_requests SET 
       customerName = COALESCE(?, customerName),
@@ -4779,11 +5223,12 @@ app.put('/customer-requests/:id', (req, res) => {
       date = COALESCE(?, date),
       status = COALESCE(?, status),
       requestedBy = COALESCE(?, requestedBy),
-      images = COALESCE(?, images)
+      images = COALESCE(?, images),
+      rejectionReason = COALESCE(?, rejectionReason)
       WHERE id = ?`;
-    db.run(sql, [customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, imagesJson, req.params.id], function(err) {
+    db.run(sql, [customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, imagesJson, rejReason, req.params.id], function(err) {
       if (err) return res.status(400).json({ error: err.message });
-      res.json({ id: req.params.id, customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, imageUrls: imageUrls || [] });
+      res.json({ id: req.params.id, customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, imageUrls: imageUrls || [], rejectionReason: rejReason });
     });
   };
   if (canManageScope(req, 'manage_customer_requests')) return applyUpdate(req.body.requestedBy);
@@ -4808,6 +5253,224 @@ app.delete('/customer-requests/:id', (req, res) => {
     if (!row) return res.status(404).json({ error: 'Not found' });
     if (!enforceEmployeeOwner(req, res, row.employeeId, 'manage_customer_requests')) return;
     runDelete();
+  });
+});
+
+/** تجهيز طلب عميل → فاتورة بانتظار موافقة الإدارة (بدون خصم مخزون) */
+app.post('/customer-requests/:id/prepare-invoice', (req, res) => {
+  const requestId = req.params.id;
+  const {
+    products,
+    total,
+    discount,
+    discount_percentage,
+    discount_amount,
+    final_total,
+    notes,
+    employeeId,
+    employeeName,
+  } = req.body;
+
+  if (!Array.isArray(products) || products.length === 0) {
+    return res.status(400).json({ error: 'يجب اختيار منتج واحد على الأقل' });
+  }
+
+  db.get('SELECT * FROM customer_requests WHERE id = ?', [requestId], (gErr, request) => {
+    if (gErr) return res.status(400).json({ error: gErr.message });
+    if (!request) return res.status(404).json({ error: 'الطلب غير موجود' });
+    if (!enforceEmployeeOwner(req, res, request.employeeId, 'manage_customer_requests')) return;
+
+    const preparedJson = JSON.stringify(products);
+    const createdTs = new Date().toISOString();
+    const customerName = request.customerName || 'عميل';
+    const pct = Math.max(0, Math.min(100, Number(discount_percentage) || 0));
+    const dbDiscountAmount = Math.max(0, Number(discount_amount) || 0);
+    const dbFinalTotal = Math.max(0, Number(final_total) || Number(total) || 0);
+    const saleTotal = Number(total) || dbFinalTotal;
+
+    db.get(
+      'SELECT role FROM employees WHERE CAST(id AS TEXT) = CAST(? AS TEXT)',
+      [String(employeeId || request.employeeId || '')],
+      (roleErr, empRow) => {
+        if (roleErr) return res.status(400).json({ error: roleErr.message });
+        const sellerIsAdmin = isAdminEmployeeRole(empRow?.role);
+        const mainFlag = sellerIsAdmin ? 1 : 0;
+        const empId = employeeId || request.employeeId;
+        const empName = employeeName || request.employeeName;
+
+        const insertSql = `INSERT INTO sales (total, discount, paymentMethod, paidAmount, remainingAmount, status, employeeId, employeeName, customerId, customerName, createdAt, mainStockSale, discount_percentage, discount_amount, final_total, notes, customerRequestId)
+          VALUES (?, ?, ?, 0, ?, 'pending_approval', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+        db.run(
+          insertSql,
+          [saleTotal, discount || 0, 'pending', saleTotal, empId, empName, customerName, createdTs, mainFlag, pct, dbDiscountAmount, dbFinalTotal, notes || null, requestId],
+          function (insErr) {
+            if (insErr) return res.status(400).json({ error: insErr.message });
+            const saleId = this.lastID;
+            const placeholders = products.map(() => '(?, ?, ?, ?, ?, ?)').join(', ');
+            const values = [];
+            products.forEach((p) => {
+              values.push(saleId, p.productId, p.productName, p.quantity, p.price, p.cost || 0);
+            });
+            db.run(`INSERT INTO sale_items (saleId, productId, productName, quantity, price, cost) VALUES ${placeholders}`, values, (itemErr) => {
+              if (itemErr) return res.status(400).json({ error: itemErr.message });
+              db.run(
+                `UPDATE customer_requests SET status = ?, linkedSaleId = ?, preparedAt = ?, preparedProducts = ?, rejectionReason = NULL WHERE id = ?`,
+                ['بانتظار الموافقة', String(saleId), createdTs, preparedJson, requestId],
+                (upErr) => {
+                  if (upErr) return res.status(400).json({ error: upErr.message });
+                  res.json({ saleId: String(saleId), requestId, status: 'بانتظار الموافقة' });
+                }
+              );
+            });
+          }
+        );
+      }
+    );
+  });
+});
+
+/** موافقة الإدارة على طلب عميل — خصم مخزون + إتمام الدفع */
+app.post('/customer-requests/:id/approve', (req, res) => {
+  const requestId = req.params.id;
+  // Approval is management-only. Accept either the broad manage permission, the dedicated
+  // approve_customer_requests permission, or admin role (requirement #20).
+  const canApprove =
+    canManageScope(req, 'manage_customer_requests') ||
+    isAdminEmployeeRole(req.auth?.role) ||
+    (Array.isArray(req.auth?.permissions) && req.auth.permissions.includes('approve_customer_requests'));
+  if (!canApprove) {
+    return res.status(403).json({ error: 'صلاحية الإدارة مطلوبة للموافقة' });
+  }
+
+  const { paymentMethod, paidAmount, remainingAmount, dueDate, products, total, discount, discount_percentage, discount_amount, final_total } = req.body;
+
+  db.get('SELECT * FROM customer_requests WHERE id = ?', [requestId], (gErr, request) => {
+    if (gErr) return res.status(400).json({ error: gErr.message });
+    if (!request) return res.status(404).json({ error: 'الطلب غير موجود' });
+    if (request.status !== 'بانتظار الموافقة' || !request.linkedSaleId) {
+      return res.status(400).json({ error: 'الطلب ليس بانتظار الموافقة' });
+    }
+
+    const saleId = String(request.linkedSaleId);
+    const paid = Number(paidAmount) || 0;
+    const rem = Number(remainingAmount) || 0;
+    const approvedAt = new Date().toISOString();
+    const approvedBy = req.auth?.name || req.auth?.username || 'admin';
+    const saleProducts = Array.isArray(products) && products.length > 0
+      ? products
+      : (request.preparedProducts ? JSON.parse(request.preparedProducts) : []);
+
+    db.get('SELECT * FROM sales WHERE id = ?', [saleId], (sErr, sale) => {
+      if (sErr) return res.status(400).json({ error: sErr.message });
+      if (!sale) return res.status(404).json({ error: 'الفاتورة المرتبطة غير موجودة' });
+
+      db.serialize(() => {
+        db.run('BEGIN TRANSACTION');
+
+        const finish = (errMsg) => {
+          if (errMsg) {
+            db.run('ROLLBACK');
+            return res.status(400).json({ error: errMsg });
+          }
+          db.run('COMMIT');
+          res.json({ saleId, requestId, status: 'مكتمل' });
+        };
+
+        db.run(
+          `UPDATE sales SET total = ?, discount = ?, paymentMethod = ?, paidAmount = ?, remainingAmount = ?, status = 'completed', dueDate = ?, lastPaymentDate = ?, discount_percentage = ?, discount_amount = ?, final_total = ? WHERE id = ?`,
+          [total ?? sale.total, discount ?? sale.discount, paymentMethod, paid, rem, dueDate || null, paid > 0 ? approvedAt : null, discount_percentage ?? sale.discount_percentage, discount_amount ?? sale.discount_amount, final_total ?? sale.final_total, saleId],
+          (uErr) => {
+            if (uErr) return finish(uErr.message);
+
+            const applyItemsAndStock = () => {
+              db.get('SELECT role FROM employees WHERE CAST(id AS TEXT) = CAST(? AS TEXT)', [String(sale.employeeId || '')], (rErr, empRow) => {
+                if (rErr) return finish(rErr.message);
+                const sellerIsAdmin = isAdminEmployeeRole(empRow?.role);
+                let done = 0;
+                const totalOps = saleProducts.length;
+                if (totalOps === 0) {
+                  db.run(`UPDATE customer_requests SET status = ?, approvedAt = ?, approvedBy = ? WHERE id = ?`, ['مكتمل', approvedAt, approvedBy, requestId], (crErr) => finish(crErr?.message));
+                  if (paid > 0) {
+                    db.run(`INSERT INTO sale_payments (saleId, amount, date, employeeId, employeeName, dueAfterPayment, payMethod) VALUES (?, ?, ?, ?, ?, ?, ?)`, [saleId, paid, approvedAt, sale.employeeId, sale.employeeName, dueDate || null, paymentMethod]);
+                  }
+                  return;
+                }
+                saleProducts.forEach((p) => {
+                  applySaleStockDeduction(sale.employeeId, p.productId, p.quantity, sellerIsAdmin, (stErr) => {
+                    if (stErr) return finish(stErr.message);
+                    done++;
+                    if (done === totalOps) {
+                      if (paid > 0) {
+                        db.run(`INSERT INTO sale_payments (saleId, amount, date, employeeId, employeeName, dueAfterPayment, payMethod) VALUES (?, ?, ?, ?, ?, ?, ?)`, [saleId, paid, approvedAt, sale.employeeId, sale.employeeName, dueDate || null, paymentMethod]);
+                      }
+                      db.run(`UPDATE customer_requests SET status = ?, approvedAt = ?, approvedBy = ? WHERE id = ?`, ['مكتمل', approvedAt, approvedBy, requestId], (crErr) => finish(crErr?.message));
+                    }
+                  });
+                });
+              });
+            };
+
+            if (Array.isArray(products) && products.length > 0) {
+              db.run('DELETE FROM sale_items WHERE saleId = ?', [saleId], (dErr) => {
+                if (dErr) return finish(dErr.message);
+                const placeholders = products.map(() => '(?, ?, ?, ?, ?, ?)').join(', ');
+                const values = [];
+                products.forEach((p) => values.push(saleId, p.productId, p.productName, p.quantity, p.price, p.cost || 0));
+                db.run(`INSERT INTO sale_items (saleId, productId, productName, quantity, price, cost) VALUES ${placeholders}`, values, (iErr) => {
+                  if (iErr) return finish(iErr.message);
+                  applyItemsAndStock();
+                });
+              });
+            } else {
+              applyItemsAndStock();
+            }
+          }
+        );
+      });
+    });
+  });
+});
+
+/** رفض طلب عميل — يُشطب مع سبب الرفض */
+app.post('/customer-requests/:id/reject', (req, res) => {
+  const requestId = req.params.id;
+  const { rejectionReason } = req.body;
+  const canReject =
+    canManageScope(req, 'manage_customer_requests') ||
+    isAdminEmployeeRole(req.auth?.role) ||
+    (Array.isArray(req.auth?.permissions) && req.auth.permissions.includes('approve_customer_requests'));
+  if (!canReject) {
+    return res.status(403).json({ error: 'صلاحية الإدارة مطلوبة للرفض' });
+  }
+  if (!rejectionReason || !String(rejectionReason).trim()) {
+    return res.status(400).json({ error: 'سبب الرفض مطلوب' });
+  }
+
+  db.get('SELECT * FROM customer_requests WHERE id = ?', [requestId], (gErr, request) => {
+    if (gErr) return res.status(400).json({ error: gErr.message });
+    if (!request) return res.status(404).json({ error: 'الطلب غير موجود' });
+
+    const cleanup = () => {
+      db.run(
+        `UPDATE customer_requests SET status = ?, rejectionReason = ?, linkedSaleId = NULL WHERE id = ?`,
+        ['ملغي', String(rejectionReason).trim(), requestId],
+        (uErr) => {
+          if (uErr) return res.status(400).json({ error: uErr.message });
+          res.json({ requestId, status: 'ملغي', rejectionReason });
+        }
+      );
+    };
+
+    if (request.linkedSaleId) {
+      db.run('DELETE FROM sale_items WHERE saleId = ?', [request.linkedSaleId], () => {
+        db.run('DELETE FROM sale_payments WHERE saleId = ?', [request.linkedSaleId], () => {
+          db.run('DELETE FROM sales WHERE id = ?', [request.linkedSaleId], cleanup);
+        });
+      });
+    } else {
+      cleanup();
+    }
   });
 });
 
@@ -5481,7 +6144,7 @@ app.get('/accounting/dashboard', (req, res) => {
            COALESCE(SUM(ri.quantity * (${SQL_RETURN_LINE_COST})), 0) as returnCogsValue
          ${returnAggJoins}
          WHERE ${adminReturnsWhere}`;
-    const adminExtPurchSql = `SELECT SUM(ep.totalCost) as total FROM external_purchases ep WHERE ${adminExtPurchFilter} AND ep.status = 'معلق' AND ${extPurchDateFilter.filter}`;
+    const adminExtPurchSql = `SELECT SUM(ep.totalCost) as total FROM external_purchases ep WHERE ${adminExtPurchFilter} AND ep.status IN ('معلق', 'قيد التنفيذ') AND ${extPurchDateFilter.filter}`;
     const adminExtPurchCompletedSql = `SELECT SUM(ep.totalCost) as total FROM external_purchases ep WHERE ${adminExtPurchFilter} AND ep.status = 'مكتمل' AND ${extPurchDateFilter.filter}`;
 
     Promise.all([
@@ -5556,7 +6219,7 @@ app.get('/accounting/dashboard', (req, res) => {
                    COALESCE(SUM(ri.quantity * (${SQL_RETURN_LINE_COST})), 0) as returnCogsValue
                  ${returnAggJoins}
                  WHERE ${returnsWhere}`;
-            const extPurchSql = `SELECT SUM(ep.totalCost) as total FROM external_purchases ep WHERE ep.employeeId = ? AND ep.status = 'معلق' AND ${extPurchDateFilter.filter}`;
+            const extPurchSql = `SELECT SUM(ep.totalCost) as total FROM external_purchases ep WHERE ep.employeeId = ? AND ep.status IN ('معلق', 'قيد التنفيذ') AND ${extPurchDateFilter.filter}`;
             const extPurchCompletedSql = `SELECT SUM(ep.totalCost) as total FROM external_purchases ep WHERE ep.employeeId = ? AND ep.status = 'مكتمل' AND ${extPurchDateFilter.filter}`;
             const receivablesSql = `SELECT COALESCE(SUM(remainingAmount), 0) as val FROM sales WHERE employeeId = ? AND COALESCE(remainingAmount, 0) > 0 ${statusFilterNoAlias} AND (${salesDateFilterNoAlias.filter})`;
             const warehouseSql = `SELECT SUM(ew.quantity * COALESCE(ew.cost, p.cost)) as val FROM employee_warehouses ew LEFT JOIN products p ON CAST(p.id AS TEXT) = CAST(ew.productId AS TEXT) WHERE ew.employeeId = ? AND ew.quantity > 0`;
@@ -5850,6 +6513,11 @@ app.get('/accounting/dashboard', (req, res) => {
                   const adminNetProfit = Number(adminData.adminProfit) || 0;
                   const totalNetProfit = adminNetProfit + staffNetProfit;
 
+                  const lostItemsPromise = run(`SELECT COALESCE(SUM(quantity * costPrice), 0) as val FROM lost_items WHERE COALESCE(status, 'missing') = 'missing'`);
+
+                  lostItemsPromise.then((lostRows) => {
+                  const lostItemsValue = Math.round((Number(lostRows[0]?.val) || 0) * 100) / 100;
+
                   res.json({
                     admin: { ...adminData, ledger: adminLedger },
                     employees: employeesOut,
@@ -5859,10 +6527,14 @@ app.get('/accounting/dashboard', (req, res) => {
                       totalCustomerDebts: overviewCustomerDebts,
                       totalProductCosts: adminData.purchaseCosts,
                       totalInventoryCost: inventoryCostTotal,
+                      lostItemsValue,
                       totalExpenses: overviewExpenses,
                       totalReturns: overviewReturns,
                       totalNetProfit,
                     },
+                  });
+                  }).catch((err) => {
+                  res.status(500).json({ error: err.message });
                   });
                 })
                 .catch((err) => {

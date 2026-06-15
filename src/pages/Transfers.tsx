@@ -2,7 +2,7 @@ import { useState, useMemo, useCallback } from "react";
 import { ProductVersionsPopover, ColoredVersionsList } from "@/components/ProductVersionsPopover";
 import { Plus, Search, ArrowLeftRight, ArrowRight, Package, User, Check, X, Eye, AlertCircle, Tag, Trash2 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getProducts } from "@/api/products";
+import { getProducts, getProductStockSummary } from "@/api/products";
 import { getEmployees } from "@/api/employees";
 import { getTransfers, createTransfer, updateTransferStatus, deleteTransfer } from "@/api/transfers";
 import { getEmployeeWarehouses, getEmployeeWithdrawnSummary } from "@/api/employeeWarehouses";
@@ -61,6 +61,7 @@ export default function Transfers() {
   
   // Data Fetching
   const { data: apiProducts = [] } = useQuery({ queryKey: ['products'], queryFn: getProducts });
+  const { data: stockSummary = [] } = useQuery({ queryKey: ['productStockSummary'], queryFn: getProductStockSummary });
   const { data: apiEmployees = [] } = useQuery({ queryKey: ['employees'], queryFn: getEmployees });
   const { data: apiTransfers = [] } = useQuery({ 
     queryKey: ['transfers', seesAllTransfers ? 'all' : user?.id],
@@ -83,6 +84,18 @@ export default function Transfers() {
     enabled: !isAdmin && Boolean(user?.id)
   });
 
+  const stockByProductId = useMemo(() => {
+    const map = new Map<string, { total: number; main: number; employee: number }>();
+    for (const s of stockSummary) {
+      map.set(String(s.productId), {
+        total: s.totalStock,
+        main: s.mainStock,
+        employee: s.employeeStock,
+      });
+    }
+    return map;
+  }, [stockSummary]);
+
   // تطبيع شكل الاستجابة (دعم id أو employeeId)
   const employeeWarehouses = useMemo(() => (employeeWarehousesRaw || []).map((w: any) => ({
     id: String(w.id ?? w.employeeId ?? ''),
@@ -99,60 +112,52 @@ export default function Transfers() {
   // مصدر التحويل: غير الأدمن دائماً هو المرسل؛ الأدمن يختار من القائمة
   const effectiveFromId = !isAdmin ? (user?.id ?? null) : (newTransfer.fromEmployeeId || null);
 
-  // Transform Data - use employee warehouse products instead of main warehouse when source is current user
-  const products = useMemo(() => {
-    // عندما يكون الموظف هو مصدر التحويل (هو نفسه أو اختار نفسه)، اعرض مستودعه وليس المستودع الرئيسي
-    const isSourceCurrentUser = effectiveFromId && String(effectiveFromId) === String(user?.id);
-    if (isSourceCurrentUser && user?.id) {
-      const empWarehouse = employeeWarehouses.find((w: any) => String(w.id) === String(user.id));
-      const rawWarehouse = (employeeWarehousesRaw as any[]).find((w: any) => String(w.id ?? w.employeeId) === String(user.id));
-      const prods = (empWarehouse?.products ?? rawWarehouse?.products ?? []) as any[];
-      if (prods.length > 0) {
-        return prods
-          .filter((p: any) => (p.status === 'withdrawn' || !p.status) && (p.quantity ?? 0) > 0)
-          .map((p: any) => {
-            const productId = String(p.productId || p.id || '').replace('ext:', '');
-            const baseProduct = apiProducts.find((bp: any) => String(bp.id) === productId || bp.id == productId);
-            const price = baseProduct?.priceMid ?? p.costPrice ?? p.cost ?? 0;
-            return {
-              id: productId,
-              name: p.nameAr || p.nameEn || p.name || p.productName || '',
-              category: 'مسحوب',
-              stock: p.quantity ?? 0,
-              price,
-              versions: baseProduct?.versions || p.versions || []
-            };
-          });
-      }
-      // احتياطي: استخدم ملخص المسحوبات إذا مستودع الموظف رجع فارغ
-      if (withdrawnSummary.length > 0) {
-        return withdrawnSummary
-          .filter((s: any) => (s.available ?? 0) > 0)
-          .map((s: any) => {
-            const productId = String(s.productId || '').replace('ext:', '');
-            const baseProduct = apiProducts.find((bp: any) => String(bp.id) === productId || bp.id == productId);
-            return {
-              id: productId,
-              name: s.productName || baseProduct?.name || '',
-              category: 'مسحوب',
-              stock: s.available ?? 0,
-              price: baseProduct?.priceMid ?? 0,
-              versions: baseProduct?.versions || []
-            };
-          });
-      }
-      return [];
+  const getSourceEmployeeProducts = useCallback((fromEmployeeId: string | null | undefined) => {
+    if (!fromEmployeeId) return [];
+    const empWarehouse = employeeWarehouses.find((w: any) => String(w.id) === String(fromEmployeeId));
+    const rawWarehouse = (employeeWarehousesRaw as any[]).find((w: any) => String(w.id ?? w.employeeId) === String(fromEmployeeId));
+    const prods = (empWarehouse?.products ?? rawWarehouse?.products ?? []) as any[];
+
+    if (prods.length > 0) {
+      return prods
+        .filter((p: any) => (p.status === 'withdrawn' || !p.status) && (p.quantity ?? 0) > 0)
+        .map((p: any) => {
+          const productId = String(p.productId || p.id || '').replace('ext:', '');
+          const baseProduct = apiProducts.find((bp: any) => String(bp.id) === productId || bp.id == productId);
+          return {
+            id: productId,
+            name: p.nameAr || p.nameEn || p.name || p.productName || baseProduct?.name || '',
+            category: baseProduct?.category || p.category || 'عام',
+            stock: p.quantity ?? 0,
+            price: baseProduct?.price ?? baseProduct?.priceVip ?? 0,
+            versions: baseProduct?.versions || p.versions || []
+          };
+        });
     }
-    // For admin, show main warehouse products
-    return apiProducts.map(p => ({
-      id: p.id,
-      name: p.name,
-      category: p.category || "عام",
-      stock: p.stock,
-      price: p.priceMid,
-      versions: p.versions
-    }));
-  }, [apiProducts, effectiveFromId, user?.id, employeeWarehouses, employeeWarehousesRaw, withdrawnSummary]);
+
+    if (!isAdmin && String(fromEmployeeId) === String(user?.id) && withdrawnSummary.length > 0) {
+      return withdrawnSummary
+        .filter((s: any) => (s.available ?? 0) > 0)
+        .map((s: any) => {
+          const productId = String(s.productId || '').replace('ext:', '');
+          const baseProduct = apiProducts.find((bp: any) => String(bp.id) === productId || bp.id == productId);
+          return {
+            id: productId,
+            name: s.productName || baseProduct?.name || '',
+            category: baseProduct?.category || 'عام',
+            stock: s.available ?? 0,
+            price: baseProduct?.price ?? baseProduct?.priceVip ?? 0,
+            versions: baseProduct?.versions || []
+          };
+        });
+    }
+    return [];
+  }, [employeeWarehouses, employeeWarehousesRaw, apiProducts, isAdmin, user?.id, withdrawnSummary]);
+
+  const products = useMemo(
+    () => getSourceEmployeeProducts(effectiveFromId),
+    [getSourceEmployeeProducts, effectiveFromId]
+  );
 
   const employees = useMemo(() => 
     (apiEmployees || []).filter((e: { id?: string }) => e?.id).map((e: { id: string; name?: string; role?: string; username?: string }) => ({
@@ -253,36 +258,11 @@ export default function Transfers() {
 
   // Filter products by selected categories and search
   const filteredProducts = useMemo(() => {
-    let result = products;
-    
-    // If an employee is selected (for transfer from), show only their withdrawn products
-    if (newTransfer.fromEmployeeId) {
-      const empWarehouse = employeeWarehouses.find((w: any) => String(w.id) === String(newTransfer.fromEmployeeId));
-      if (empWarehouse && empWarehouse.products) {
-        const withdrawnProducts = empWarehouse.products
-          .filter((p: any) => p.status === 'withdrawn' && p.quantity > 0)
-          .map((p: any) => {
-            const productId = String(p.productId).replace('ext:', '');
-            const baseProduct = apiProducts.find(bp => String(bp.id) === productId || bp.id == productId);
-            const price = baseProduct?.priceMid || 0;
-            return {
-              id: productId,
-              name: p.nameAr || p.nameEn || p.name || p.productName,
-              category: 'مسحوب',
-              quantity: p.quantity,
-              stock: p.quantity,
-              price,
-              versions: baseProduct?.versions || p.versions || []
-            };
-          });
-        result = withdrawnProducts;
-      }
+    if (newTransfer.selectedCategories.length === 0) {
+      return [];
     }
-    
-    if (newTransfer.selectedCategories.length > 0) {
-      result = result.filter(p => newTransfer.selectedCategories.includes(p.category));
-    }
-    
+    let result = products.filter(p => newTransfer.selectedCategories.includes(p.category));
+
     if (productSearchQuery.trim()) {
       const query = productSearchQuery.toLowerCase().trim();
       result = result.filter(p =>
@@ -292,9 +272,9 @@ export default function Transfers() {
         (p.versions && Array.isArray(p.versions) && p.versions.some((v: string) => v && v.toLowerCase().includes(query)))
       );
     }
-    
+
     return result;
-  }, [newTransfer.fromEmployeeId, newTransfer.selectedCategories, productSearchQuery, products, employeeWarehouses, apiProducts]);
+  }, [newTransfer.selectedCategories, productSearchQuery, products]);
   
   const displayedProducts = useMemo(() => filteredProducts.slice(0, displayCount), [filteredProducts, displayCount]);
 
@@ -542,6 +522,7 @@ export default function Transfers() {
                               const productId = String(product.id);
                               const selected = newTransfer.selectedProducts.find(sp => String(sp.productId) === productId);
                               const quantity = selected?.quantity || 0;
+                              const stockInfo = stockByProductId.get(productId);
                               
                               return (
                                 <div 
@@ -565,7 +546,11 @@ export default function Transfers() {
                                       <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
                                         <span>{product.price} {translations.common.currency[language]}</span>
                                         <span>•</span>
-                                        <span>{language === "ar" ? "المتوفر" : "Stock"}: {product.stock}</span>
+                                        <span>
+                                          {language === "ar"
+                                            ? `المتوفر: ${stockInfo?.total ?? product.stock} (رئيسي: ${stockInfo?.main ?? 0} | موظفين: ${stockInfo?.employee ?? 0})`
+                                            : `Available: ${stockInfo?.total ?? product.stock} (Main: ${stockInfo?.main ?? 0} | Employees: ${stockInfo?.employee ?? 0})`}
+                                        </span>
                                       </div>
                                     </div>
                                   </ProductVersionsPopover>

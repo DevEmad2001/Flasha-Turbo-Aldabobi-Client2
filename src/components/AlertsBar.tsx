@@ -3,7 +3,7 @@ import { Bell, AlertTriangle, Package, User, X, ShoppingBag } from "lucide-react
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getProducts } from "@/api/products";
 import { getEmployeeWarehouses } from "@/api/employeeWarehouses";
-import { getExternalPurchases } from "@/api/externalPurchases";
+import { getExternalPurchases, isExternalPurchaseAwaitingApproval } from "@/api/externalPurchases";
 import { getNotifications, markNotificationRead, type Notification } from "@/api/notifications";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -80,7 +80,7 @@ export function AlertsBar() {
     queryFn: () => getExternalPurchases(),
     enabled: !!canManagePurchases,
   });
-  const pendingExternalPurchases = externalPurchases.filter((p) => p.status === "معلق");
+  const pendingExternalPurchases = externalPurchases.filter((p) => isExternalPurchaseAwaitingApproval(p.status));
 
   const { warehouseLowStockAll, employeeLowStockBlocks, activeLowStockKeys } = useMemo(() => {
     const warehouseLowStockAll = isAdmin

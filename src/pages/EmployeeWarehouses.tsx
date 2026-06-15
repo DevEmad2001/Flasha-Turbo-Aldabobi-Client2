@@ -1,4 +1,5 @@
 import { useState, useMemo, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -13,7 +14,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Search, Warehouse, Package, ArrowDownToLine, ShoppingCart, ArrowRightLeft, RotateCcw, PackageCheck, Eye, FileSpreadsheet, AlertTriangle, Loader2 } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Search, Warehouse, Package, ArrowDownToLine, ShoppingCart, ArrowRightLeft, RotateCcw, PackageCheck, Eye, FileSpreadsheet, AlertTriangle, Loader2, Clock, ExternalLink, Receipt } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -48,6 +50,8 @@ interface AggregatedProduct {
   versions?: string[];
   withdrawn: number;
   sold: number;
+  suspended: number;
+  suspendedSaleIds: string[];
   external: number;
   returned: number;
   transferredOut: number;
@@ -75,6 +79,8 @@ function aggregateProducts(
         image: p.image ?? null,
         withdrawn: 0,
         sold: 0,
+        suspended: 0,
+        suspendedSaleIds: [],
         external: 0,
         returned: 0,
         transferredOut: 0,
@@ -96,6 +102,13 @@ function aggregateProducts(
       agg.sold += p.quantity ?? 0;
       const soldPrice = p.soldPrice ?? p.priceMid ?? p.costPrice ?? p.cost ?? 0;
       agg.soldTotalValue = (agg.soldTotalValue ?? 0) + (p.quantity ?? 0) * soldPrice;
+      if (agg.costPrice == null && (p.costPrice ?? p.cost) != null) agg.costPrice = Number(p.costPrice ?? p.cost);
+    } else if (p.status === "suspended") {
+      agg.suspended += p.quantity ?? 0;
+      if (p.saleId) {
+        const sid = String(p.saleId);
+        if (!agg.suspendedSaleIds.includes(sid)) agg.suspendedSaleIds.push(sid);
+      }
       if (agg.costPrice == null && (p.costPrice ?? p.cost) != null) agg.costPrice = Number(p.costPrice ?? p.cost);
     } else if (p.status === "external") {
       agg.external += p.quantity ?? 0;
@@ -120,6 +133,8 @@ function aggregateProducts(
             image: null,
             withdrawn: 0,
             sold: 0,
+            suspended: 0,
+            suspendedSaleIds: [],
             external: 0,
             returned: 0,
             transferredOut: 0,
@@ -154,11 +169,138 @@ function aggregateProducts(
   return Array.from(map.values());
 }
 
+function SuspendedInvoiceLinks({
+  saleIds,
+  quantity,
+  t,
+  onOpenSale,
+  variant = "badge",
+}: {
+  saleIds: string[];
+  quantity: number;
+  t: (ar: string, en: string) => string;
+  onOpenSale: (saleId: string) => void;
+  variant?: "badge" | "inline";
+}) {
+  if (quantity <= 0) return null;
+
+  const label = `${t("معلق", "Suspended")}: ${quantity}`;
+
+  if (saleIds.length === 0) {
+    return variant === "badge" ? (
+      <Badge className="absolute top-3 end-3 bg-amber-500 text-white shadow-md">{label}</Badge>
+    ) : (
+      <p className="font-bold text-amber-600">{quantity}</p>
+    );
+  }
+
+  if (saleIds.length === 1) {
+    if (variant === "badge") {
+      return (
+        <Badge
+          className="absolute top-3 end-3 bg-amber-500 text-white shadow-md cursor-pointer hover:bg-amber-600 transition-colors"
+          role="button"
+          tabIndex={0}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenSale(saleIds[0]);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              e.stopPropagation();
+              onOpenSale(saleIds[0]);
+            }
+          }}
+        >
+          {label} · {t("فاتورة", "Invoice")} #{saleIds[0]}
+        </Badge>
+      );
+    }
+    return (
+      <Button
+        type="button"
+        variant="link"
+        className="h-auto p-0 text-amber-700 font-bold text-base gap-1"
+        onClick={() => onOpenSale(saleIds[0])}
+      >
+        {quantity}
+        <ExternalLink size={14} />
+        <span className="text-xs font-normal">{t("فاتورة", "Invoice")} #{saleIds[0]}</span>
+      </Button>
+    );
+  }
+
+  if (variant === "badge") {
+    return (
+      <Popover>
+        <PopoverTrigger asChild>
+          <Badge
+            className="absolute top-3 end-3 bg-amber-500 text-white shadow-md cursor-pointer hover:bg-amber-600 transition-colors"
+            role="button"
+            tabIndex={0}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {label} · {saleIds.length} {t("فواتير", "invoices")}
+          </Badge>
+        </PopoverTrigger>
+        <PopoverContent className="w-56 p-2" align="end" onClick={(e) => e.stopPropagation()}>
+          <p className="text-xs text-muted-foreground px-2 py-1">{t("فواتير معلقة", "Suspended invoices")}</p>
+          <div className="space-y-1">
+            {saleIds.map((id) => (
+              <Button
+                key={id}
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="w-full justify-start gap-2"
+                onClick={() => onOpenSale(id)}
+              >
+                <Receipt size={14} />
+                {t("فاتورة", "Invoice")} #{id}
+              </Button>
+            ))}
+          </div>
+        </PopoverContent>
+      </Popover>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      <p className="font-bold text-amber-600">{quantity}</p>
+      <div className="flex flex-wrap gap-2">
+        {saleIds.map((id) => (
+          <Button
+            key={id}
+            type="button"
+            variant="outline"
+            size="sm"
+            className="gap-1 border-amber-500/30 text-amber-700 hover:bg-amber-500/10"
+            onClick={() => onOpenSale(id)}
+          >
+            <Receipt size={14} />
+            {t("فاتورة", "Invoice")} #{id}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function EmployeeWarehouses() {
   const { t } = useLanguage();
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
+  const navigate = useNavigate();
+  const isAdmin = user?.role === "admin" || user?.role === "مدير النظام";
   const currency = t("د.أ", "JD");
+
+  const openSuspendedSale = useCallback(
+    (saleId: string) => {
+      navigate(`/sales?saleId=${encodeURIComponent(saleId)}`);
+    },
+    [navigate]
+  );
 
   const { data: allProducts = [] } = useQuery<Product[]>({
     queryKey: ["products"],
@@ -297,6 +439,8 @@ export default function EmployeeWarehouses() {
     products.filter((p) => p.status === "withdrawn").reduce((sum, p) => sum + p.quantity, 0);
   const getTotalSold = (products: WarehouseProduct[]) =>
     products.filter((p) => p.status === "sold").reduce((sum, p) => sum + p.quantity, 0);
+  const getTotalSuspended = (products: WarehouseProduct[]) =>
+    products.filter((p) => p.status === "suspended").reduce((sum, p) => sum + p.quantity, 0);
   const getTotalExternal = (products: WarehouseProduct[]) =>
     products.filter((p) => p.status === "external").reduce((sum, p) => sum + p.quantity, 0);
   const getTotalRemaining = (products: WarehouseProduct[]) =>
@@ -319,20 +463,25 @@ export default function EmployeeWarehouses() {
     );
     const rows = filteredProducts.map((p) => {
       const avail = (p.withdrawn || 0) + (p.external || 0);
-      return {
+      const row: Record<string, string | number> = {
         [t("الموظف", "Employee")]: empLabel,
         [t("معرف المنتج", "Product ID")]: p.productId,
         [t("اسم المنتج", "Product name")]: t(p.nameAr, p.nameEn),
         [t("متاح", "Available")]: avail,
         [t("مسحوب", "Withdrawn")]: p.withdrawn,
+        [t("معلق (فاتورة)", "Suspended (invoice)")]: p.suspended,
+        [t("فواتير معلقة", "Suspended invoices")]: p.suspendedSaleIds.join("، ") || "—",
         [t("خارجي", "External")]: p.external,
         [t("مباع", "Sold")]: p.sold,
-        [t("السعر المتوسط", "Average price")]: p.averagePrice ?? "—",
         [t("مرتجع", "Returned")]: p.returned,
         [t("تحويل صادر", "Transferred out")]: p.transferredOut,
         [t("تحويل وارد", "Transferred in")]: p.transferredIn,
         [t("الإصدارات", "Versions")]: (p.versions || []).join("، ") || "—",
       };
+      if (isAdmin) {
+        row[t("السعر المتوسط", "Average price")] = p.averagePrice ?? "—";
+      }
+      return row;
     });
     const safeEmp = empLabel.replace(/[\\/:*?"<>|]/g, "_").slice(0, 40);
     await exportExcelFile(
@@ -340,7 +489,7 @@ export default function EmployeeWarehouses() {
       `MQ_EmployeeWarehouse_${safeEmp}_${new Date().toISOString().split("T")[0]}.xlsx`
     );
     toast.success(t("تم تصدير Excel", "Excel exported"));
-  }, [effectiveEmployee, filteredProducts, t]);
+  }, [effectiveEmployee, filteredProducts, t, isAdmin]);
 
   return (
     <div className="app-page-root space-y-6 animate-fade-in">
@@ -396,7 +545,7 @@ export default function EmployeeWarehouses() {
       {(!isAdmin && effectiveEmployee) || (isAdmin && effectiveEmployee) ? (
         <>
           {/* Summary Stats */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
             <Card className="border-border/50 border-primary/30 bg-primary/5">
               <CardContent className="p-4 flex items-center gap-4">
                 <div className="p-3 rounded-xl bg-primary/20">
@@ -443,6 +592,19 @@ export default function EmployeeWarehouses() {
                   <p className="text-sm text-muted-foreground">{t("خارجية", "External")}</p>
                   <p className="text-2xl font-bold text-foreground">
                     {getTotalExternal(effectiveEmployee.products || [])}
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="border-border/50">
+              <CardContent className="p-4 flex items-center gap-4">
+                <div className="p-3 rounded-xl bg-amber-500/10">
+                  <Clock className="text-amber-500" size={24} />
+                </div>
+                <div>
+                  <p className="text-sm text-muted-foreground">{t("معلقة (فاتورة)", "Suspended (invoice)")}</p>
+                  <p className="text-2xl font-bold text-foreground">
+                    {getTotalSuspended(effectiveEmployee.products || [])}
                   </p>
                 </div>
               </CardContent>
@@ -541,19 +703,31 @@ export default function EmployeeWarehouses() {
                     />
                     {(() => {
                       const avail = product.withdrawn + product.external;
-                      if (avail <= 0) {
+                      if (avail <= 0 && product.suspended <= 0) {
                         return (
                           <Badge className="absolute top-3 end-3 bg-destructive text-destructive-foreground shadow-md">
                             {t("غير متوفر", "Unavailable")}
                           </Badge>
                         );
                       }
-                      return (
-                        <Badge className="absolute top-3 start-3 bg-primary text-primary-foreground">
-                          {t("متوفر", "Available")}: {avail}
-                        </Badge>
-                      );
+                      if (avail > 0) {
+                        return (
+                          <Badge className="absolute top-3 start-3 bg-primary text-primary-foreground">
+                            {t("متوفر", "Available")}: {avail}
+                          </Badge>
+                        );
+                      }
+                      return null;
                     })()}
+                    {product.suspended > 0 && (
+                      <SuspendedInvoiceLinks
+                        saleIds={product.suspendedSaleIds}
+                        quantity={product.suspended}
+                        t={t}
+                        onOpenSale={openSuspendedSale}
+                        variant="badge"
+                      />
+                    )}
                   </div>
                   <div className="p-4 space-y-3">
                     <div className="flex items-start gap-2">
@@ -566,7 +740,7 @@ export default function EmployeeWarehouses() {
                           {isAdmin && product.costPrice != null && (
                             <span>{t("التكلفة", "Cost")}: {product.costPrice} {currency}</span>
                           )}
-                          {product.averagePrice != null && (
+                          {isAdmin && product.averagePrice != null && (
                             <span>{isAdmin && product.costPrice != null ? "• " : ""}{t("السعر المتوسط", "Average Price")}: {product.averagePrice} {currency}</span>
                           )}
                           {isAdmin && product.sellPrice != null && (
@@ -574,6 +748,27 @@ export default function EmployeeWarehouses() {
                           )}
                           {product.sold > 0 && (
                             <span>• {t("مباع", "Sold")}: {product.sold}</span>
+                          )}
+                          {product.suspended > 0 && (
+                            <button
+                              type="button"
+                              className="underline decoration-dotted underline-offset-2 hover:text-amber-700"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (product.suspendedSaleIds.length === 1) {
+                                  openSuspendedSale(product.suspendedSaleIds[0]);
+                                } else if (product.suspendedSaleIds.length > 1) {
+                                  navigate("/sales?suspended=1");
+                                }
+                              }}
+                            >
+                              • {t("معلق", "Suspended")}: {product.suspended}
+                              {product.suspendedSaleIds.length === 1
+                                ? ` (${t("فاتورة", "Invoice")} #${product.suspendedSaleIds[0]})`
+                                : product.suspendedSaleIds.length > 1
+                                  ? ` (${product.suspendedSaleIds.length} ${t("فواتير", "invoices")})`
+                                  : ""}
+                            </button>
                           )}
                           {isAdmin && product.sold > 0 && (product.soldTotalValue ?? 0) > 0 && (
                             <span>• {t("إجمالي المبيعات", "Sold Total")}: {product.soldTotalValue} {currency}</span>
@@ -662,17 +857,45 @@ export default function EmployeeWarehouses() {
                 </div>
               )}
               <div className="grid grid-cols-2 gap-3">
+                <div className="col-span-2 flex items-center gap-2 p-3 rounded-lg bg-primary/10 border border-primary/25">
+                  <Package className="text-primary shrink-0" size={22} />
+                  <div>
+                    <p className="text-xs text-muted-foreground">{t("المتاح للبيع", "Available to sell")}</p>
+                    <p className="font-bold text-primary text-lg">
+                      {(selectedProduct.withdrawn || 0) + (selectedProduct.external || 0)}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      {t("مسحوب + خارجي — الكمية الظاهرة في المخزون الحالي", "Withdrawn + external — current on-hand stock")}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
+                  <Clock className="text-amber-500 shrink-0" size={20} />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs text-muted-foreground">{t("معلق (فاتورة)", "Suspended (invoice)")}</p>
+                    <SuspendedInvoiceLinks
+                      saleIds={selectedProduct.suspendedSaleIds}
+                      quantity={selectedProduct.suspended}
+                      t={t}
+                      onOpenSale={openSuspendedSale}
+                      variant="inline"
+                    />
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      {t("محجوز على فاتورة معلقة — اضغط لفتح الفاتورة", "Reserved on pending invoice — click to open")}
+                    </p>
+                  </div>
+                </div>
                 <div className="flex items-center gap-2 p-3 rounded-lg bg-orange-500/10 border border-orange-500/20">
                   <ArrowDownToLine className="text-orange-500 shrink-0" size={20} />
                   <div>
-                    <p className="text-xs text-muted-foreground">{t("مسحوب", "Withdrawn")}</p>
+                    <p className="text-xs text-muted-foreground">{t("مسحوب (مخزون حالي)", "Withdrawn (on hand)")}</p>
                     <p className="font-bold text-orange-600">{selectedProduct.withdrawn}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 p-3 rounded-lg bg-green-500/10 border border-green-500/20">
                   <ShoppingCart className="text-green-500 shrink-0" size={20} />
                   <div>
-                    <p className="text-xs text-muted-foreground">{t("مباع", "Sold")}</p>
+                    <p className="text-xs text-muted-foreground">{t("مباع (مكتمل)", "Sold (completed)")}</p>
                     <p className="font-bold text-green-600">{selectedProduct.sold}</p>
                   </div>
                 </div>
@@ -699,7 +922,7 @@ export default function EmployeeWarehouses() {
                     </p>
                   </div>
                 </div>
-                {(selectedProduct.averagePrice != null || (isAdmin && (selectedProduct.costPrice != null || selectedProduct.sellPrice != null || selectedProduct.sold > 0))) && (
+                {(isAdmin && (selectedProduct.averagePrice != null || selectedProduct.costPrice != null || selectedProduct.sellPrice != null || selectedProduct.sold > 0)) && (
                   <div className="col-span-2 flex flex-wrap gap-3 p-3 rounded-lg bg-muted/50 border border-border">
                     {isAdmin && selectedProduct.costPrice != null && (
                       <div>
@@ -707,7 +930,7 @@ export default function EmployeeWarehouses() {
                         <p className="font-semibold">{selectedProduct.costPrice} {currency}</p>
                       </div>
                     )}
-                    {selectedProduct.averagePrice != null && (
+                    {isAdmin && selectedProduct.averagePrice != null && (
                       <div>
                         <p className="text-xs text-muted-foreground">{t("السعر المتوسط", "Average Price")}</p>
                         <p className="font-semibold text-primary">{selectedProduct.averagePrice} {currency}</p>

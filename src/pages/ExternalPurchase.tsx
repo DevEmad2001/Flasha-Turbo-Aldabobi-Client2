@@ -1,5 +1,5 @@
 import { useState, useRef } from "react";
-import { Plus, Search, ShoppingBag, FileText, Upload, Calendar, DollarSign, X, Users, Trash2, Edit, ShieldAlert, Eye, Download } from "lucide-react";
+import { Plus, Search, ShoppingBag, FileText, Upload, Calendar, DollarSign, X, Users, Trash2, Edit, ShieldAlert, Eye, Download, CheckCircle, XCircle, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -23,7 +23,7 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getExternalPurchases, createExternalPurchase, updateExternalPurchase, deleteExternalPurchase, ExternalPurchase as APIExternalPurchase } from "@/api/externalPurchases";
+import { getExternalPurchases, createExternalPurchase, updateExternalPurchase, deleteExternalPurchase, ExternalPurchase as APIExternalPurchase, isExternalPurchaseAwaitingApproval } from "@/api/externalPurchases";
 import { getEmployees, Employee } from "@/api/employees";
 import { getSuppliers, createSupplier, updateSupplier, deleteSupplier, Supplier } from "@/api/suppliers";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -53,9 +53,11 @@ export default function ExternalPurchase() {
     hasPermission('create_external_purchase') ||
     hasPermission('edit_external_purchase') ||
     hasPermission('delete_external_purchase');
-  const canManagePurchases = canEditPurchases; // for confirm/reject
+  const canManagePurchases = canEditPurchases;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [rejectPurchase, setRejectPurchase] = useState<Purchase | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
   // حماية ضد النقر المزدوج: ref متزامن + state للواجهة، يبقى مفعّلاً خلال
   // تحويل الفاتورة إلى base64 والـ mutate حتى تنتهي (نجاحاً أو فشلاً).
   const submittingRef = useRef(false);
@@ -97,7 +99,11 @@ export default function ExternalPurchase() {
         minSellPrice: "",
       });
       setInvoiceFile(null);
-      toast.success(t("تم تسجيل عملية الشراء بنجاح", "Purchase registered successfully"));
+      toast.success(
+        isAdmin
+          ? t("تم تسجيل عملية الشراء بنجاح", "Purchase registered successfully")
+          : t("تم إرسال طلب الشراء — بانتظار موافقة الإدارة", "Purchase request submitted — awaiting admin approval")
+      );
     },
     onError: (error) => {
       console.error(error);
@@ -283,6 +289,19 @@ export default function ExternalPurchase() {
     p.supplier.includes(searchQuery)
   );
 
+  const pendingPurchases = purchases.filter((p) => isExternalPurchaseAwaitingApproval(p.status));
+
+  const getStatusLabel = (status: string) => {
+    switch (status) {
+      case "مكتمل": return t("مكتمل", "Completed");
+      case "مرفوض": return t("مرفوض", "Rejected");
+      case "معلق": return t("معلق", "Pending approval");
+      case "قيد التنفيذ": return t("قيد التنفيذ", "In progress");
+      case "ملغي": return t("ملغي", "Cancelled");
+      default: return status;
+    }
+  };
+
   const clampNonNegative = (val: string, isInt = false): string => {
     if (val === '' || val === '-') return val;
     const num = isInt ? parseInt(val, 10) : parseFloat(val);
@@ -329,7 +348,7 @@ export default function ExternalPurchase() {
         invoiceNumber: newPurchase.invoiceNumber || undefined,
         notes: newPurchase.notes || undefined,
         date: new Date().toISOString().split('T')[0],
-        status: "مكتمل",
+        status: isAdmin ? "مكتمل" : "معلق",
         employeeId: newPurchase.employeeId || user?.id || "",
         employeeName: emp?.name || user?.name || "",
         priceMin: minSell,
@@ -410,6 +429,33 @@ export default function ExternalPurchase() {
     }
   };
 
+  const handleConfirmPurchase = (purchase: Purchase) => {
+    if (!canManagePurchases || !isExternalPurchaseAwaitingApproval(purchase.status)) return;
+    if (!confirm(t("تأكيد عملية الشراء وإضافة المخزون للموظف؟", "Confirm purchase and add stock to employee warehouse?"))) return;
+    updateMutation.mutate({ id: purchase.id, data: { status: "مكتمل" } });
+  };
+
+  const handleRejectPurchase = () => {
+    if (!rejectPurchase || !canManagePurchases) return;
+    const reason = rejectReason.trim();
+    if (!reason) {
+      toast.error(t("سبب الرفض مطلوب", "Rejection reason is required"));
+      return;
+    }
+    const prevNotes = rejectPurchase.notes?.trim();
+    const notes = prevNotes ? `${prevNotes}\n[رفض]: ${reason}` : `[رفض]: ${reason}`;
+    updateMutation.mutate(
+      { id: rejectPurchase.id, data: { status: "مرفوض", notes } },
+      {
+        onSuccess: () => {
+          setRejectPurchase(null);
+          setRejectReason("");
+          toast.success(t("تم رفض عملية الشراء", "Purchase rejected"));
+        },
+      }
+    );
+  };
+
   const openEditDialog = (purchase: Purchase) => {
     setEditingPurchase(purchase);
     setNewPurchase({
@@ -448,7 +494,9 @@ export default function ExternalPurchase() {
   const statusColors: Record<string, string> = {
     "مكتمل": "bg-success/10 text-success border-success/20",
     "معلق": "bg-warning/10 text-warning border-warning/20",
+    "قيد التنفيذ": "bg-blue-500/10 text-blue-600 border-blue-500/20",
     "مرفوض": "bg-destructive/10 text-destructive border-destructive/20",
+    "ملغي": "bg-muted text-muted-foreground border-border",
   };
 
   if (!canView) {
@@ -805,6 +853,28 @@ export default function ExternalPurchase() {
       </div>
       </div>
 
+      {/* Pending approval alert (admin) */}
+      {canManagePurchases && pendingPurchases.length > 0 && (
+        <div className="rounded-xl border border-warning/30 bg-warning/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-lg bg-warning/10 text-warning">
+              <Clock size={22} />
+            </div>
+            <div>
+              <p className="font-semibold text-foreground">
+                {t(
+                  `${pendingPurchases.length} طلب شراء بانتظار موافقتك`,
+                  `${pendingPurchases.length} purchase(s) awaiting your approval`
+                )}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {t("راجع الطلبات أدناه واضغط تأكيد أو رفض", "Review requests below and confirm or reject")}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Search */}
       <div className="relative max-w-md">
         <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={20} />
@@ -856,7 +926,7 @@ export default function ExternalPurchase() {
             <div>
               <p className="text-sm text-muted-foreground">{t("طلبات معلقة", "Pending Orders")}</p>
               <p className="text-2xl font-bold mt-1">
-                {purchases.filter(p => p.status === "معلق").length}
+                {purchases.filter(p => isExternalPurchaseAwaitingApproval(p.status)).length}
               </p>
             </div>
             <div className="p-3 rounded-xl bg-warning/10 text-warning">
@@ -880,7 +950,7 @@ export default function ExternalPurchase() {
               <div className="space-y-4 mt-4">
                 <div className="flex items-center gap-2">
                   <Badge variant="outline" className={statusColors[detailsPurchase.status] || "bg-muted"}>
-                    {detailsPurchase.status === "مكتمل" ? t("مكتمل", "Completed") : detailsPurchase.status === "مرفوض" ? t("مرفوض", "Rejected") : t("معلق", "Pending")}
+                    {getStatusLabel(detailsPurchase.status)}
                   </Badge>
                   <span className="text-sm text-muted-foreground flex items-center gap-1">
                     <Calendar size={14} />
@@ -955,6 +1025,33 @@ export default function ExternalPurchase() {
                     )}
                   </div>
                 )}
+                {isExternalPurchaseAwaitingApproval(detailsPurchase.status) && canManagePurchases && (
+                  <div className="flex gap-2 pt-2">
+                    <Button
+                      className="gap-2 flex-1"
+                      onClick={() => {
+                        handleConfirmPurchase(detailsPurchase);
+                        setDetailsPurchase(null);
+                      }}
+                      disabled={updateMutation.isPending}
+                    >
+                      <CheckCircle size={16} />
+                      {t("تأكيد الشراء", "Confirm Purchase")}
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      className="gap-2 flex-1"
+                      onClick={() => {
+                        setRejectPurchase(detailsPurchase);
+                        setDetailsPurchase(null);
+                      }}
+                      disabled={updateMutation.isPending}
+                    >
+                      <XCircle size={16} />
+                      {t("رفض", "Reject")}
+                    </Button>
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -978,11 +1075,7 @@ export default function ExternalPurchase() {
                   <div className="flex items-center gap-2">
                     <h3 className="font-semibold text-lg">{purchase.id}</h3>
                     <Badge variant="outline" className={statusColors[purchase.status] || "bg-muted"}>
-                      {purchase.status === "مكتمل"
-                        ? t("مكتمل", "Completed")
-                        : purchase.status === "مرفوض"
-                        ? t("مرفوض", "Rejected")
-                        : t("معلق", "Pending")}
+                      {getStatusLabel(purchase.status)}
                     </Badge>
                   </div>
                   <p className="text-sm text-muted-foreground flex items-center gap-1">
@@ -1001,14 +1094,36 @@ export default function ExternalPurchase() {
                   <Button variant="ghost" size="icon" onClick={() => setDetailsPurchase(purchase)} title={t("عرض التفاصيل", "View details")}>
                     <Eye size={16} className="text-muted-foreground hover:text-primary" />
                   </Button>
+                  {isExternalPurchaseAwaitingApproval(purchase.status) && canManagePurchases && (
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleConfirmPurchase(purchase)}
+                        title={t("تأكيد الشراء", "Confirm purchase")}
+                        disabled={updateMutation.isPending}
+                      >
+                        <CheckCircle size={16} className="text-success hover:text-success" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => { setRejectPurchase(purchase); setRejectReason(""); }}
+                        title={t("رفض الشراء", "Reject purchase")}
+                        disabled={updateMutation.isPending}
+                      >
+                        <XCircle size={16} className="text-destructive hover:text-destructive" />
+                      </Button>
+                    </>
+                  )}
                   {(canEditPurchases || canDeletePurchases) && (
                     <>
-                      {canEditPurchases && (
+                      {canEditPurchases && (isAdmin || isExternalPurchaseAwaitingApproval(purchase.status)) && (
                       <Button variant="ghost" size="icon" onClick={() => openEditDialog(purchase)}>
                         <Edit size={16} className="text-muted-foreground hover:text-primary" />
                       </Button>
                       )}
-                      {canDeletePurchases && (
+                      {canDeletePurchases && (isAdmin || isExternalPurchaseAwaitingApproval(purchase.status)) && (
                       <Button variant="ghost" size="icon" onClick={() => handleDeletePurchase(purchase.id)}>
                         <Trash2 size={16} className="text-destructive" />
                       </Button>
@@ -1070,9 +1185,69 @@ export default function ExternalPurchase() {
                 <p className="text-foreground">{purchase.notes}</p>
               </div>
             )}
+
+            {isExternalPurchaseAwaitingApproval(purchase.status) && canManagePurchases && (
+              <div className="mt-4 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
+                <p className="w-full text-sm text-muted-foreground mb-1">
+                  {t("هذا الطلب بانتظار موافقتك — اختر إجراء:", "This request awaits your approval — choose an action:")}
+                </p>
+                <Button
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => handleConfirmPurchase(purchase)}
+                  disabled={updateMutation.isPending}
+                >
+                  <CheckCircle size={14} />
+                  {t("تأكيد الشراء", "Confirm Purchase")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  className="gap-1.5"
+                  onClick={() => { setRejectPurchase(purchase); setRejectReason(""); }}
+                  disabled={updateMutation.isPending}
+                >
+                  <XCircle size={14} />
+                  {t("رفض", "Reject")}
+                </Button>
+              </div>
+            )}
           </div>
         ))}
       </div>
+
+      {/* Reject dialog */}
+      <Dialog open={!!rejectPurchase} onOpenChange={(open) => { if (!open) { setRejectPurchase(null); setRejectReason(""); } }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("رفض عملية الشراء", "Reject Purchase")}</DialogTitle>
+          </DialogHeader>
+          {rejectPurchase && (
+            <div className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                {t("طلب", "Request")} #{rejectPurchase.id} — {rejectPurchase.productName}
+              </p>
+              <div>
+                <Label>{t("سبب الرفض", "Rejection reason")} *</Label>
+                <Textarea
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder={t("اكتب سبب الرفض...", "Enter rejection reason...")}
+                  className="mt-1"
+                />
+              </div>
+              <div className="flex gap-2 justify-end">
+                <Button variant="outline" onClick={() => { setRejectPurchase(null); setRejectReason(""); }}>
+                  {t("إلغاء", "Cancel")}
+                </Button>
+                <Button variant="destructive" onClick={handleRejectPurchase} disabled={updateMutation.isPending}>
+                  {updateMutation.isPending ? t("جاري الرفض...", "Rejecting...") : t("رفض", "Reject")}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

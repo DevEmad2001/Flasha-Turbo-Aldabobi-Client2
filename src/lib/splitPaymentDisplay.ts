@@ -9,6 +9,8 @@ export function payMethodLabelAr(code: string | null | undefined): string {
     wallet: "محفظة",
     split: "مقسّم",
     credit: "ذمة",
+    suspended: "فاتورة معلقة",
+    pending: "بانتظار الموافقة",
   };
   return map[c] || (c || "—");
 }
@@ -22,6 +24,8 @@ export function payMethodLabelEn(code: string | null | undefined): string {
     wallet: "Wallet",
     split: "Split",
     credit: "Credit",
+    suspended: "Suspended invoice",
+    pending: "Pending approval",
   };
   return map[c] || (c || "—");
 }

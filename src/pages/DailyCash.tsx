@@ -27,19 +27,21 @@ import { toast } from "@/hooks/use-toast";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getCashEntries, createCashEntry, deleteCashEntry, CashEntry } from "@/api/cash";
+import { getDailyCash, createCashEntry, deleteCashEntry, CashEntry } from "@/api/cash";
 
 const DailyCash = () => {
   const { t } = useLanguage();
   const { user, hasPermission } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = user?.role === 'admin' || user?.role === 'مدير النظام';
   const canManageDailyCash = isAdmin || hasPermission('manage_daily_cash');
   const currency = t("د.أ", "JD");
+  const today = new Date().toISOString().split('T')[0];
+  const [selectedDate, setSelectedDate] = useState(today);
   const queryClient = useQueryClient();
   
   const { data: entries = [], isLoading } = useQuery({
-    queryKey: ['cash'],
-    queryFn: getCashEntries,
+    queryKey: ['cash', selectedDate],
+    queryFn: () => getDailyCash(selectedDate),
   });
 
   const createMutation = useMutation({
@@ -299,10 +301,28 @@ const DailyCash = () => {
           <div className="lg:col-span-2">
             <Card className="border-none shadow-lg h-full">
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Calendar className="h-5 w-5" />
-                  {t("سجل العمليات", "Transactions History")}
-                </CardTitle>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <CardTitle className="flex items-center gap-2">
+                    <Calendar className="h-5 w-5" />
+                    {t("سجل العمليات", "Transactions History")}
+                  </CardTitle>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      type="date"
+                      value={selectedDate}
+                      onChange={(e) => setSelectedDate(e.target.value)}
+                      className="w-auto"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setSelectedDate(today)}
+                    >
+                      {t("اليوم", "Today")}
+                    </Button>
+                  </div>
+                </div>
               </CardHeader>
               <CardContent>
                 <div className="rounded-md border">

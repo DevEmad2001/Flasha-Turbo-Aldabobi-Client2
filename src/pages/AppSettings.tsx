@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { updateAppSettingsSessionIdle } from "@/api/appSettings";
+import { updateAppSettingsSessionIdle, updateAppSettingsLogo } from "@/api/appSettings";
+import { getInvoiceLogoUrl, setInvoiceLogoUrl } from "@/lib/printSaleInvoice";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +20,8 @@ export default function AppSettings() {
   const navigate = useNavigate();
   const [minutes, setMinutes] = useState(String(user?.sessionIdleTimeoutMinutes ?? 3));
   const [saving, setSaving] = useState(false);
+  const [logoUrl, setLogoUrl] = useState(user?.invoiceLogoUrl || getInvoiceLogoUrl());
+  const [savingLogo, setSavingLogo] = useState(false);
 
   const isAdminUser =
     user?.role === "admin" || String(user?.role || "").trim() === "مدير النظام";
@@ -51,6 +54,28 @@ export default function AppSettings() {
       toast.error(msg);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSubmitLogo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const url = String(logoUrl || "").trim();
+    if (!url) {
+      toast.error(t("أدخل رابط الشعار.", "Enter a logo URL."));
+      return;
+    }
+    setSavingLogo(true);
+    try {
+      const res = await updateAppSettingsLogo(url);
+      const saved = res.invoiceLogoUrl || url;
+      setInvoiceLogoUrl(saved);
+      setLogoUrl(saved);
+      toast.success(t("تم حفظ شعار الفواتير.", "Invoice logo saved."));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      toast.error(msg);
+    } finally {
+      setSavingLogo(false);
     }
   };
 
@@ -93,6 +118,44 @@ export default function AppSettings() {
               <Button type="button" variant="outline" onClick={() => navigate("/")} disabled={saving}>
                 {t("إلغاء", "Cancel")}
                 <ArrowRight className={`h-4 w-4 ${isRTL ? "rotate-180" : ""}`} />
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("شعار الفواتير", "Invoice logo")}</CardTitle>
+          <CardDescription>
+            {t(
+              "رابط صورة الشعار الذي يظهر على الفواتير والإيصالات المطبوعة. يمكنك تغييره في أي وقت.",
+              "Image URL of the logo shown on printed invoices and receipts. You can change it anytime.",
+            )}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSubmitLogo} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="logoUrl">{t("رابط الشعار", "Logo URL")}</Label>
+              <Input
+                id="logoUrl"
+                type="text"
+                value={logoUrl}
+                onChange={(e) => setLogoUrl(e.target.value)}
+                placeholder="/logorepictnew.png"
+                disabled={savingLogo}
+              />
+            </div>
+            {logoUrl ? (
+              <div className="rounded-md border p-3 bg-muted/30">
+                <p className="text-xs text-muted-foreground mb-2">{t("معاينة", "Preview")}</p>
+                <img src={logoUrl} alt="logo preview" className="max-h-16 object-contain" />
+              </div>
+            ) : null}
+            <div className="flex flex-wrap gap-2 pt-2">
+              <Button type="submit" disabled={savingLogo}>
+                {savingLogo ? <Loader2 className="h-4 w-4 animate-spin" /> : t("حفظ الشعار", "Save logo")}
               </Button>
             </div>
           </form>

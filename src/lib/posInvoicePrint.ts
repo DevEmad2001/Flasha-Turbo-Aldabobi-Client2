@@ -1,4 +1,5 @@
 import type { Sale } from "@/api/sales";
+import { getInvoiceLogoUrl, openPrintDocument } from "@/lib/printSaleInvoice";
 import { formatMoneyJod, formatPaymentBreakdownDisplay, payMethodLabelAr, payMethodLabelEn } from "@/lib/splitPaymentDisplay";
 
 function escHtml(s: string): string {
@@ -22,6 +23,7 @@ export function printPosSaleReceipt(data: Sale, language: "ar" | "en"): void {
   const cashierName = data.employeeName || (language === "ar" ? "—" : "—");
   const customerName = data.customerName || (language === "ar" ? "—" : "—");
   const createdAt = data.createdAt || "";
+  const notes = (data as { notes?: string }).notes?.trim() || "";
 
   const title = language === "ar" ? `فاتورة ${id}` : `Invoice ${id}`;
   const thanks = language === "ar" ? "شكراً لتعاملكم معنا" : "Thank you for your business";
@@ -61,6 +63,7 @@ export function printPosSaleReceipt(data: Sale, language: "ar" | "en"): void {
   }) : (language === "ar" ? "—" : "—");
 
   const invoiceTypeLabel = language === "ar" ? "فاتورة مبيعات" : "SALES INVOICE";
+  const logoUrl = getInvoiceLogoUrl();
 
   const html = `<!DOCTYPE html>
 <html dir="${isRTL ? "rtl" : "ltr"}" lang="${language}">
@@ -156,7 +159,7 @@ export function printPosSaleReceipt(data: Sale, language: "ar" | "en"): void {
 <body>
   <div class="receipt">
     <div class="receipt-header">
-      <img class="receipt-logo-img" src="/logonew.png" alt="FLASHA" />
+      <img class="receipt-logo-img" src="${logoUrl}" alt="FLASHA" />
       <div class="receipt-company">Turbo ERP System</div>
     </div>
 
@@ -175,15 +178,21 @@ export function printPosSaleReceipt(data: Sale, language: "ar" | "en"): void {
         <td class="info-label">${language === "ar" ? "العميل" : "Customer"}</td>
         <td class="info-value">${escHtml(customerName)}</td>
       </tr>` : ""}
-      <tr>
-        <td class="info-label">${language === "ar" ? "الكاشير" : "Cashier"}</td>
+      ${cashierName !== "—" && cashierName ? `<tr>
+        <td class="info-label">${language === "ar" ? "المندوب" : "Sales rep"}</td>
         <td class="info-value">${escHtml(cashierName)}</td>
-      </tr>
+      </tr>` : ""}
       <tr>
         <td class="info-label">${language === "ar" ? "التاريخ" : "Date"}</td>
         <td class="info-value">${escHtml(fmtDate)}</td>
       </tr>
     </table>
+
+    ${notes ? `<hr class="receipt-divider" />
+    <div style="font-size:10px;padding:2px 0;">
+      <div style="font-weight:600;margin-bottom:2px;">${language === "ar" ? "ملاحظات" : "Notes"}</div>
+      <div>${escHtml(notes)}</div>
+    </div>` : ""}
 
     <hr class="receipt-divider" />
 
@@ -226,16 +235,8 @@ export function printPosSaleReceipt(data: Sale, language: "ar" | "en"): void {
       ${escHtml(thanks)}
     </div>
   </div>
-  <script>
-    window.onload = function() { window.print(); window.close(); };
-  </script>
 </body>
 </html>`;
 
-  const w = window.open("", "_blank");
-  if (w) {
-    w.document.write(html);
-    w.document.close();
-    w.focus();
-  }
+  openPrintDocument(html);
 }

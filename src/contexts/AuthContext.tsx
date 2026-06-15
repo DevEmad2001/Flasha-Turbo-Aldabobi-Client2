@@ -1,5 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
 import { fetchAppSettings } from "@/api/appSettings";
+import { fetchCurrentUser } from "@/api/auth";
+import { setInvoiceLogoUrl } from "@/lib/printSaleInvoice";
 
 interface User {
   id: string;
@@ -10,6 +12,8 @@ interface User {
   token: string;
   /** دقائق الخمول قبل تسجيل الخروج (من الخادم) */
   sessionIdleTimeoutMinutes?: number;
+  /** شعار الفواتير القابل للتهيئة من الإعدادات */
+  invoiceLogoUrl?: string;
 }
 
 interface AuthContextType {
@@ -79,11 +83,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const s = await fetchAppSettings();
       const m = clampSessionMinutes(s.sessionIdleTimeoutMinutes);
-      setUser((u) => (u ? { ...u, sessionIdleTimeoutMinutes: m } : null));
+      if (s.invoiceLogoUrl) setInvoiceLogoUrl(s.invoiceLogoUrl);
+      setUser((u) => (u ? { ...u, sessionIdleTimeoutMinutes: m, invoiceLogoUrl: s.invoiceLogoUrl ?? u.invoiceLogoUrl } : null));
     } catch {
       /* keep current value */
     }
   }, []);
+
+  useEffect(() => {
+    if (!user?.token) return;
+    fetchCurrentUser()
+      .then((fresh) => {
+        const freshLogo = (fresh as { invoiceLogoUrl?: string }).invoiceLogoUrl;
+        if (freshLogo) setInvoiceLogoUrl(freshLogo);
+        setUser((u) =>
+          u
+            ? {
+                ...u,
+                name: fresh.name,
+                role: fresh.role,
+                permissions: fresh.permissions,
+                invoiceLogoUrl: freshLogo ?? u.invoiceLogoUrl,
+              }
+            : null
+        );
+      })
+      .catch(() => {
+        /* keep cached session */
+      });
+  }, [user?.token]);
 
   useEffect(() => {
     if (user) {
@@ -173,6 +201,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = (userData: User) => {
     const sessionIdleTimeoutMinutes = clampSessionMinutes(userData.sessionIdleTimeoutMinutes);
+    if (userData.invoiceLogoUrl) setInvoiceLogoUrl(userData.invoiceLogoUrl);
     const loggedInAt = Date.now();
     const normalizedUser = { ...userData, sessionIdleTimeoutMinutes };
     localStorage.setItem("flasha-user", JSON.stringify({ ...normalizedUser, lastActivity: loggedInAt }));

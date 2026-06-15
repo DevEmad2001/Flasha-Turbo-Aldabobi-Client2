@@ -31,6 +31,7 @@ export interface Sale {
   dueDate?: string | null;
   lastPaymentDate?: string | null;
   status?: string;
+  notes?: string;
   payments?: Array<{
     id: string;
     amount: number;
@@ -90,6 +91,22 @@ export const updateSale = async (id: string, sale: Partial<Sale>): Promise<Sale>
   });
   if (!response.ok) throw new Error('Failed to update sale');
   return response.json();
+};
+
+// POST /sales/:id/cancel-suspended — إلغاء فاتورة معلقة وإرجاع المخزون
+export const cancelSuspendedSale = async (id: string): Promise<Sale> => {
+  const response = await fetch(`${API_BASE_URL}/sales/${encodeURIComponent(id)}/cancel-suspended`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const msg = typeof (data as { error?: string }).error === 'string'
+      ? (data as { error: string }).error
+      : 'فشل إلغاء الفاتورة المعلقة';
+    throw new Error(msg);
+  }
+  return data as Sale;
 };
 
 // DELETE /sales/:id

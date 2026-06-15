@@ -16,7 +16,8 @@ export interface WarehouseProduct {
   priceMid?: number;
   priceLow?: number;
   withdrawDate?: string;
-  status?: 'withdrawn' | 'sold' | 'external';
+  status?: 'withdrawn' | 'sold' | 'external' | 'suspended';
+  saleId?: string | null;
 }
 
 export interface EmployeeWarehouse {

@@ -1,6 +1,8 @@
 /**
  * One-shot script: seeds demo data into all tables.
- * Usage: set SQLITECLOUD_CONNECTION_STRING then: node server/run-seed.js [--fresh]
+ * Usage: set SQLITECLOUD_CONNECTION_STRING then:
+ *   node server/run-seed.js --fresh          (catalog only)
+ *   node server/scripts/seed-full.js         (wipe + catalog + API scenarios + tests)
  * --fresh  clears all tables before seeding (default when SEED_FRESH=1)
  */
 
@@ -69,7 +71,7 @@ console.log('⏳ Waiting for database connection and schema migrations...');
 
   // 3. Roles
   exec('roles', 'INSERT OR IGNORE INTO roles (name, permissions) VALUES (?, ?)', ['admin', '["all"]']);
-  exec('roles', 'INSERT OR IGNORE INTO roles (name, permissions) VALUES (?, ?)', ['employee', '["view_dashboard","view_products","view_sales","view_pos","view_returns","create_returns","view_customers","create_customers","view_external_purchase","create_external_purchase","view_lost_items","create_lost_items","view_damage_warehouse","manage_damage_warehouse","view_employee_warehouses"]']);
+  exec('roles', 'INSERT OR IGNORE INTO roles (name, permissions) VALUES (?, ?)', ['employee', '["view_dashboard","view_products","view_sales","view_pos","create_sales","create_suspended_sales","cancel_suspended_sales","view_returns","create_returns","view_customers","create_customers","view_external_purchase","create_external_purchase","view_lost_items","create_lost_items","view_damage_warehouse","manage_damage_warehouse","view_employee_warehouses","view_customer_requests","create_customer_requests","edit_customer_request_prices"]']);
 
   // 4. Products
   const products = [
@@ -129,16 +131,7 @@ console.log('⏳ Waiting for database connection and schema migrations...');
       [name, username, username, phone, role, salary, daysAgo(90), 'active']);
   });
 
-  // 6. Employee Warehouses (assign first 15 products to each employee incl. admin)
-  for (let eid = 1; eid <= 8; eid++) {
-    for (let pid = 1; pid <= 15; pid++) {
-      const qty = Math.floor(Math.random() * 15) + 3;
-      const cost = 5 + Math.random() * 30;
-      exec('employeeWarehouses', `INSERT OR IGNORE INTO employee_warehouses (employeeId, productId, quantity, cost, priceVip, priceMid, priceLow) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [String(eid), String(pid), qty, Math.round(cost * 100) / 100,
-         Math.round(cost * 2 * 100) / 100, Math.round(cost * 1.7 * 100) / 100, Math.round(cost * 1.4 * 100) / 100]);
-    }
-  }
+  // employee_warehouses filled via withdrawals in seed-scenarios.js
 
   // 7. Customers
   const customers = [
@@ -152,7 +145,7 @@ console.log('⏳ Waiting for database connection and schema migrations...');
     { name: 'رياض نعيم', phone: '0786666666' },
   ];
   customers.forEach(({ name, phone }) => exec('customers', `INSERT INTO customers (name, phone, totalPurchases, lastPurchaseDate) VALUES (?, ?, ?, ?)`,
-    [name, phone, Math.round(Math.random() * 5000 * 100) / 100, daysAgo(Math.floor(Math.random() * 60))]));
+    [name, phone, 0, null]));
 
   // 8. Suppliers
   const suppliers = [
@@ -164,203 +157,10 @@ console.log('⏳ Waiting for database connection and schema migrations...');
   ];
   suppliers.forEach(({ name, phone, notes }) => exec('suppliers', `INSERT INTO suppliers (name, phone, notes, createdAt) VALUES (?, ?, ?, ?)`, [name, phone, notes, now]));
 
-  // 9. Sales
-  const paymentMethods = ['نقدا', 'بطاقة', 'شبكة', 'أقساط'];
-  const saleStatuses = ['مكتمل', 'مكتمل', 'مكتمل', 'مكتمل', 'معلق'];
-  const saleTotals = [120, 250, 430, 175, 310, 560, 90, 680, 340, 215, 780, 145, 495, 370, 620, 280, 510, 165, 390, 720, 440, 195, 550, 130, 460];
-  saleTotals.forEach((total, i) => {
-    const cid = String(Math.floor(Math.random() * 15) + 1);
-    const eid = String(Math.floor(Math.random() * 8) + 1);
-    const method = paymentMethods[Math.floor(Math.random() * paymentMethods.length)];
-    const paid = method === 'نقدا' ? total : Math.round(total * 0.6 * 100) / 100;
-    const status = saleStatuses[Math.floor(Math.random() * saleStatuses.length)];
-    const saleDate = daysAgo(Math.floor(Math.random() * 30));
-    exec('sales', `INSERT INTO sales (total, discount, paymentMethod, paidAmount, remainingAmount, status, employeeId, employeeName, customerId, customerName, createdAt, dueDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [total, 0, method, paid, Math.round((total - paid) * 100) / 100, status, eid,
-       employees.find((_, j) => String(j + 1) === eid)?.name || 'موظف',
-       cid, customers.find((_, j) => String(j + 1) === cid)?.name || 'عميل',
-       saleDate, method === 'أقساط' ? daysAgo(Math.floor(Math.random() * 30) - 30) : null]);
-  });
+  // Transactions (sales, withdrawals, warehouses, external purchases, returns, …)
+  // → server/scripts/seed-scenarios.js via API (correct stock flows)
 
-  // 10. Sale Items
-  for (let sid = 1; sid <= saleTotals.length; sid++) {
-    const itemCount = Math.floor(Math.random() * 4) + 2;
-    for (let j = 0; j < itemCount; j++) {
-      const prodIdx = Math.floor(Math.random() * products.length);
-      const p = products[prodIdx];
-      exec('saleItems', `INSERT INTO sale_items (saleId, productId, productName, quantity, price, cost) VALUES (?, ?, ?, ?, ?, ?)`,
-        [sid, String(prodIdx + 1), p.name, Math.floor(Math.random() * 3) + 1, p.price, p.cost]);
-    }
-  }
-
-  // 11. Sale Payments
-  for (let sid = 1; sid <= saleTotals.length; sid++) {
-    const payCount = Math.floor(Math.random() * 2) + 1;
-    for (let p = 0; p < payCount; p++) {
-      exec('salePayments', `INSERT INTO sale_payments (saleId, amount, date, employeeId, employeeName) VALUES (?, ?, ?, ?, ?)`,
-        [sid, Math.round(Math.random() * 200 * 100) / 100, daysAgo(Math.floor(Math.random() * 30)),
-         String(Math.floor(Math.random() * 8) + 1), 'موظف']);
-    }
-  }
-
-  // 12. Expenses
-  const expenseDescs = ['فاتورة كهرباء', 'إيجار المحل', 'صيانة مكيف', 'رواتب الموظفين', 'حملة إعلانية فيسبوك', 'تعبئة وقود', 'فاتورة اتصالات', 'قرطاسية ومطابع', 'صيانة كمبيوتر', 'تأمين المحل', 'اشتراك برامج محاسبة', 'نقل بضائع', 'تنظيف المحل', 'دهان واجهة المحل', 'تجديد رخصة'];
-  expenseDescs.forEach((desc, i) => {
-    const cat = expenseCategories[i % expenseCategories.length];
-    exec('expenses', `INSERT INTO expenses (description, amount, category, date, employeeId, employeeName, notes) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [desc, Math.round((Math.random() * 500 + 20) * 100) / 100, cat.ar, daysAgo(Math.floor(Math.random() * 60)), '1', 'أحمد محمد', '']);
-  });
-
-  // 13. Cash
-  for (let i = 0; i < 15; i++) {
-    const type = Math.random() > 0.5 ? 'income' : 'expense';
-    exec('cash', `INSERT INTO cash (type, amount, description, category, date, createdAt, employeeId, employeeName) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [type, Math.round((Math.random() * 1000 + 10) * 100) / 100, type === 'income' ? 'إيراد مبيعات' : 'مصروف نقدي',
-       type === 'income' ? 'مبيعات' : 'مصروفات', daysAgo(Math.floor(Math.random() * 30)), now, '1', 'أحمد محمد']);
-  }
-
-  // 14. Transfers
-  const transferStatuses = ['مكتمل', 'مكتمل', 'مكتمل', 'قيد التنفيذ', 'معلق'];
-  for (let i = 1; i <= 5; i++) {
-    const fromEid = String(Math.floor(Math.random() * 7) + 2);
-    const toEid = String(Math.floor(Math.random() * 7) + 2);
-    exec('transfers', `INSERT INTO transfers (fromEmployeeId, fromEmployeeName, toEmployeeId, toEmployeeName, date, status) VALUES (?, ?, ?, ?, ?, ?)`,
-      [fromEid, employees.find((_, j) => String(j + 1) === fromEid)?.name || '',
-       toEid, employees.find((_, j) => String(j + 1) === toEid)?.name || '',
-       daysAgo(Math.floor(Math.random() * 20)), transferStatuses[Math.floor(Math.random() * transferStatuses.length)]]);
-  }
-
-  // 15. Transfer Items
-  for (let tid = 1; tid <= 5; tid++) {
-    const itemCount = Math.floor(Math.random() * 3) + 1;
-    for (let j = 0; j < itemCount; j++) {
-      const prodIdx = Math.floor(Math.random() * products.length);
-      exec('transferItems', `INSERT INTO transfer_items (transferId, productId, name, quantity, availableStock) VALUES (?, ?, ?, ?, ?)`,
-        [tid, String(prodIdx + 1), products[prodIdx].name, Math.floor(Math.random() * 5) + 1, 10]);
-    }
-  }
-
-  // 16. Withdrawals
-  const withdrawalStatuses = ['مكتمل', 'مكتمل', 'مكتمل', 'مكتمل', 'جزئي', 'معلق', 'مكتمل', 'مكتمل'];
-  for (let i = 0; i < 8; i++) {
-    const eid = String(Math.floor(Math.random() * 7) + 2);
-    const emp = employees.find((_, j) => String(j + 1) === eid);
-    exec('withdrawals', `INSERT INTO withdrawals (employeeId, employeeName, employeeRole, date, status, totalValue, soldValue) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [eid, emp?.name || '', emp?.role || 'employee', daysAgo(Math.floor(Math.random() * 20)),
-       withdrawalStatuses[i], Math.round((Math.random() * 500 + 50) * 100) / 100, Math.round(Math.random() * 400 * 100) / 100]);
-  }
-
-  // 17. Withdrawal Items
-  for (let wid = 1; wid <= 8; wid++) {
-    const itemCount = Math.floor(Math.random() * 4) + 2;
-    for (let j = 0; j < itemCount; j++) {
-      const prodIdx = Math.floor(Math.random() * products.length);
-      const p = products[prodIdx];
-      exec('withdrawalItems', `INSERT INTO withdrawal_items (withdrawalId, productId, name, quantity, price, minSellPrice) VALUES (?, ?, ?, ?, ?, ?)`,
-        [wid, String(prodIdx + 1), p.name, Math.floor(Math.random() * 3) + 1, p.price, p.cost]);
-    }
-  }
-
-  // 18. Returns
-  const returnReasons = ['عطل في المنتج', 'غير مطابق للوصف', 'تلف أثناء الشحن', 'خطأ في الطلب', 'استبدال'];
-  for (let i = 0; i < 10; i++) {
-    const cid = String(Math.floor(Math.random() * 15) + 1);
-    const eid = String(Math.floor(Math.random() * 7) + 2);
-    const emp = employees.find((_, j) => String(j + 1) === eid);
-    exec('returns', `INSERT INTO returns (returnType, reason, damage_reason, employeeId, employeeName, customerId, customerName, date, status, adminAction) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [Math.random() > 0.5 ? 'عميل' : 'مستودعي', returnReasons[Math.floor(Math.random() * returnReasons.length)], null,
-       eid, emp?.name || '', cid, customers.find((_, j) => String(j + 1) === cid)?.name || '',
-       daysAgo(Math.floor(Math.random() * 15)), 'مقبول', 'warehouse']);
-  }
-
-  // 19. Return Items
-  for (let rid = 1; rid <= 10; rid++) {
-    const itemCount = Math.floor(Math.random() * 3) + 1;
-    for (let j = 0; j < itemCount; j++) {
-      const prodIdx = Math.floor(Math.random() * products.length);
-      const p = products[prodIdx];
-      exec('returnItems', `INSERT INTO return_items (returnId, productId, productName, quantity) VALUES (?, ?, ?, ?)`,
-        [rid, String(prodIdx + 1), p.name, Math.floor(Math.random() * 2) + 1]);
-    }
-  }
-
-  // 20. Lost Items
-  const lostReasons = ['فقدان أثناء النقل', 'خطأ في الجرد', 'سرقة', 'تلف ولم يتم تسجيله', 'خطأ في الإدخال'];
-  for (let i = 0; i < 8; i++) {
-    const prodIdx = Math.floor(Math.random() * products.length);
-    const p = products[prodIdx];
-    const empIdx = Math.floor(Math.random() * employees.length);
-    const emp = employees[empIdx];
-    const sellerId = String(empIdx + 1);
-    exec('lostItems', `INSERT INTO lost_items (productId, productName, quantity, dateLost, notes, createdBy, createdAt, employeeId, employeeName, costPrice, salePrice, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'missing')`,
-      [String(prodIdx + 1), p.name, Math.floor(Math.random() * 3) + 1, daysAgo(Math.floor(Math.random() * 30)),
-       lostReasons[Math.floor(Math.random() * lostReasons.length)], emp.name, now, sellerId, emp.name, p.cost, p.price]);
-  }
-
-  // 21. External Purchases
-  const extStatuses = ['مكتمل', 'مكتمل', 'قيد التنفيذ', 'معلق', 'مكتمل', 'مكتمل', 'ملغي', 'مكتمل'];
-  for (let i = 0; i < 8; i++) {
-    const eid = String(Math.floor(Math.random() * 7) + 2);
-    const emp = employees.find((_, j) => String(j + 1) === eid);
-    exec('externalPurchases', `INSERT INTO external_purchases (productName, quantity, totalCost, supplier, invoiceNumber, date, notes, status, employeeId, employeeName) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [products[Math.floor(Math.random() * products.length)].name, Math.floor(Math.random() * 20) + 5,
-       Math.round((Math.random() * 1000 + 100) * 100) / 100, suppliers[Math.floor(Math.random() * suppliers.length)].name,
-       `INV-${String(1000 + i)}`, daysAgo(Math.floor(Math.random() * 30)), '', extStatuses[i], eid, emp?.name || '']);
-  }
-
-  // 22. Customer Requests
-  const requestStatuses = ['قيد الانتظار', 'تم التواصل', 'تم التوفير', 'ملغي'];
-  const requestProducts = ['لاب توب HP', 'آيفون 15', 'سامسونج تاب S9', 'شاشة 32 إنش', 'طابعة', 'ماسح ضوئي', 'سماعة لاسلكية', 'كاميرا تصوير'];
-  for (let i = 0; i < 8; i++) {
-    exec('customerRequests', `INSERT INTO customer_requests (customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [customers[Math.floor(Math.random() * customers.length)].name, customers[Math.floor(Math.random() * customers.length)].phone,
-       requestProducts[i], Math.floor(Math.random() * 3) + 1, '', daysAgo(Math.floor(Math.random() * 30)),
-       requestStatuses[Math.floor(Math.random() * requestStatuses.length)], employees[Math.floor(Math.random() * employees.length)].name]);
-  }
-
-  // 23. Notifications
-  const notifications = [
-    { type: 'low_stock', titleAr: 'تنبيه مخزون منخفض', titleEn: 'Low Stock Alert', messageAr: 'مخزون منتج سامسونج منخفض', messageEn: 'Samsung product stock is low', priority: 'high' },
-    { type: 'return', titleAr: 'مرتجع جديد', titleEn: 'New Return', messageAr: 'تم استلام مرتجع من عميل', messageEn: 'Return received from customer', priority: 'medium' },
-    { type: 'sale', titleAr: 'بيع كبير', titleEn: 'Big Sale', messageAr: 'تم تسجيل فاتورة بقيمة 500 دينار', messageEn: 'Invoice of 500 JOD recorded', priority: 'low' },
-    { type: 'system', titleAr: 'تحديث النظام', titleEn: 'System Update', messageAr: 'تم تحديث قاعدة البيانات', messageEn: 'Database updated successfully', priority: 'low' },
-    { type: 'withdrawal', titleAr: 'سحوبات معلقة', titleEn: 'Pending Withdrawals', messageAr: 'هناك سحوبات بانتظار الموافقة', messageEn: 'There are pending withdrawals', priority: 'medium' },
-    { type: 'damage', titleAr: 'إتلاف منتج', titleEn: 'Product Damaged', messageAr: 'تم تسجيل منتج تالف في مستودع الإتلاف', messageEn: 'Damaged product recorded', priority: 'high' },
-    { type: 'employee', titleAr: 'موظف جديد', titleEn: 'New Employee', messageAr: 'تم إضافة موظف جديد للنظام', messageEn: 'New employee added to system', priority: 'low' },
-    { type: 'low_stock', titleAr: 'تنبيه مخزون منخفض', titleEn: 'Low Stock Alert', messageAr: 'مخزون بطاريات HP منخفض', messageEn: 'HP batteries stock is low', priority: 'high' },
-    { type: 'transfer', titleAr: 'تحويل مخزون', titleEn: 'Stock Transfer', messageAr: 'تم تحويل منتجات بين الموظفين', messageEn: 'Products transferred between employees', priority: 'medium' },
-    { type: 'system', titleAr: 'نسخ احتياطي', titleEn: 'Backup', messageAr: 'تم إنشاء نسخة احتياطية للنظام', messageEn: 'System backup created', priority: 'low' },
-  ];
-  notifications.forEach(({ type, titleAr, titleEn, messageAr, messageEn, priority }) => {
-    exec('notifications', `INSERT INTO notifications (type, titleAr, titleEn, messageAr, messageEn, date, isRead, priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [type, titleAr, titleEn, messageAr, messageEn, daysAgo(Math.floor(Math.random() * 14)), Math.random() > 0.5 ? 1 : 0, priority]);
-  });
-
-  // 24. Damage Records
-  const damageSources = ['Return', 'Product', 'Inspection'];
-  for (let i = 0; i < 10; i++) {
-    const prodIdx = Math.floor(Math.random() * products.length);
-    const p = products[prodIdx];
-    const qty = Math.floor(Math.random() * 3) + 1;
-    exec('damageRecords', `INSERT INTO damage_records (productId, productName, quantity, unitPrice, total, reason, sourceType, sourceId, createdBy, createdAt, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [String(prodIdx + 1), p.name, qty, p.cost, Math.round(p.cost * qty * 100) / 100, 'تلف أثناء المعالجة',
-       damageSources[Math.floor(Math.random() * damageSources.length)], String(100 + i), 'أحمد محمد',
-       daysAgo(Math.floor(Math.random() * 30)), `سبب الإتلاف: ${returnReasons[Math.floor(Math.random() * returnReasons.length)]}`]);
-  }
-
-  // 25. Stock Movements
-  const movementTypes = ['in', 'out', 'in', 'out', 'transfer', 'adjustment'];
-  const refTypes = ['purchase', 'sale', 'return', 'withdrawal', 'transfer', 'manual'];
-  for (let i = 0; i < 20; i++) {
-    const prodIdx = Math.floor(Math.random() * products.length);
-    const p = products[prodIdx];
-    exec('stockMovements', `INSERT INTO stock_movements (productId, productName, movementType, quantity, referenceType, referenceId, employeeId, employeeName, notes, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [String(prodIdx + 1), p.name, movementTypes[Math.floor(Math.random() * movementTypes.length)],
-       Math.floor(Math.random() * 10) + 1, refTypes[Math.floor(Math.random() * refTypes.length)],
-       String(100 + i), '1', 'أحمد محمد', '', daysAgo(Math.floor(Math.random() * 30))]);
-  }
-
-  // 26. App Settings
+  // App Settings
   exec('appSettings', 'INSERT OR IGNORE INTO app_settings (setting_key, setting_value) VALUES (?, ?)', ['app_name', 'FLASHA']);
   exec('appSettings', 'INSERT OR IGNORE INTO app_settings (setting_key, setting_value) VALUES (?, ?)', ['company_name', 'FLASHA ERP']);
   exec('appSettings', 'INSERT OR IGNORE INTO app_settings (setting_key, setting_value) VALUES (?, ?)', ['currency', 'دينار أردني']);

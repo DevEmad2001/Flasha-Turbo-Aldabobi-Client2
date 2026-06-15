@@ -20,7 +20,7 @@ import { getDailySalesSummary, getDailySales } from "@/api/sales";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
-import { mapApiSaleToPrint, printDailySalesReport, printSaleInvoice } from "@/lib/printSaleInvoice";
+import { mapApiSaleToPrint, printDailySalesReport, printDailySalesReceipt, printSaleInvoice } from "@/lib/printSaleInvoice";
 import {
   Table,
   TableBody,
@@ -59,6 +59,24 @@ const paymentTypeBadge = (type: string | undefined) => {
   return <Badge className={`${color} border-0`}>{t || "—"}</Badge>;
 };
 
+const CASH_METHODS = new Set(["cash", "نقدي", "كاش", "card", "فيزا"]);
+const CREDIT_METHODS = new Set(["credit", "ذمة", "installment", "تقسيط", "تقسيط ذمة"]);
+const WALLET_METHODS = new Set(["wallet", "click", "محفظة", "كليك"]);
+
+function paymentBreakdownFromSummary(
+  rows: { method: string; amount: number }[] | undefined
+) {
+  const amountFor = (methods: Set<string>) =>
+    (rows || [])
+      .filter((r) => methods.has(String(r.method || "").trim().toLowerCase()) || methods.has(String(r.method || "").trim()))
+      .reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+  const cash = Math.round(amountFor(CASH_METHODS) * 100) / 100;
+  const credit = Math.round(amountFor(CREDIT_METHODS) * 100) / 100;
+  const wallet = Math.round(amountFor(WALLET_METHODS) * 100) / 100;
+  const netCash = Math.round((cash - credit - wallet) * 100) / 100;
+  return { cash, credit, wallet, netCash };
+}
+
 export default function DailySalesSummary() {
   const { language } = useLanguage();
   const isRTL = language === "ar";
@@ -89,6 +107,21 @@ export default function DailySalesSummary() {
       grossSales: data?.grossSales,
       netSales: data?.netSales,
       invoiceCount: data?.invoiceCount,
+    });
+  };
+
+  const handlePrintSmallReceipt = () => {
+    if (!data) return;
+    const breakdown = paymentBreakdownFromSummary(data.salesByPaymentMethod);
+    const suspendedCount = sales.filter(
+      (s) =>
+        String(s.status || "").toLowerCase() === "suspended" ||
+        String(s.paymentMethod || "").toLowerCase() === "suspended"
+    ).length;
+    printDailySalesReceipt(date, {
+      ...breakdown,
+      invoiceCount: data.invoiceCount,
+      suspendedCount: suspendedCount > 0 ? suspendedCount : undefined,
     });
   };
 
@@ -328,6 +361,16 @@ export default function DailySalesSummary() {
             {isRTL ? "فواتير اليوم" : "Today's Invoices"}
           </h2>
           <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              onClick={handlePrintSmallReceipt}
+              disabled={!data || isLoading}
+            >
+              <Printer size={16} />
+              {isRTL ? "طباعة ملخص صغير" : "Print small summary"}
+            </Button>
             <Button
               variant="outline"
               size="sm"

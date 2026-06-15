@@ -89,6 +89,7 @@ function requiredPermissions(req) {
   };
 
   if (path === '/' || path === '/login') return null;
+  if (path === '/me') return null;
   if (path === '/seed' && /^(1|true|yes)$/i.test(String(process.env.ALLOW_SEED || ''))) return null;
   if (path === '/sqlitecloud-test' || path === '/employee-warehouses/recompute') return ['admin'];
   if (/^\/app-settings/.test(path)) return read ? ['view_settings'] : ['admin'];
@@ -132,9 +133,22 @@ function requiredPermissions(req) {
       'create_sales',
     ];
   }
+  if (/^\/sales\/[^/]+\/cancel-suspended/.test(path)) {
+    return ['cancel_suspended_sales', 'create_suspended_sales', 'manage_sales'];
+  }
   if (/^\/sales/.test(path)) {
     if (read && (/daily-summary/.test(path) || /\/daily$/.test(path))) {
       return ['view_daily_sales_summary', 'view_sales'];
+    }
+    // Pending (suspended) invoice creation uses a SEPARATE permission from normal sales
+    // (requirement #19). A user with create_sales but not create_suspended_sales cannot create
+    // a suspended invoice, and vice-versa.
+    if (method === 'POST' && /^\/sales\/?$/.test(path)) {
+      const body = req.body || {};
+      const isSuspended =
+        String(body.status || '').trim() === 'suspended' ||
+        String(body.paymentMethod || '').trim() === 'suspended';
+      if (isSuspended) return ['create_suspended_sales', 'manage_sales'];
     }
     return byMethod(['view_sales'], 'create_sales', 'edit_sales', 'delete_sales', 'manage_sales').concat(method === 'POST' ? ['view_pos'] : []);
   }
@@ -152,6 +166,10 @@ function requiredPermissions(req) {
   }
   if (/^\/external-purchases/.test(path)) {
     return byMethod(['view_external_purchase', 'view_employee_warehouses'], 'create_external_purchase', 'edit_external_purchase', 'delete_external_purchase', 'manage_external_purchase');
+  }
+  if (/^\/customer-requests\/[^/]+\/(approve|reject)$/.test(path)) {
+    // Customer-order approval/rejection is management-only (requirement #20).
+    return ['approve_customer_requests', 'manage_customer_requests'];
   }
   if (/^\/customer-requests/.test(path)) {
     return byMethod(['view_customer_requests'], 'create_customer_requests', 'edit_customer_requests', 'delete_customer_requests', 'manage_customer_requests');
@@ -193,7 +211,8 @@ function requiredPermissions(req) {
 function createAccessControlMiddleware(db) {
   return (req, res, next) => {
     const required = requiredPermissions(req);
-    if (required === null) return next();
+    const authOnly = req.path === '/me';
+    if (required === null && !authOnly) return next();
 
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
     const payload = verifyToken(token);
@@ -210,6 +229,7 @@ function createAccessControlMiddleware(db) {
         }
         const user = { ...row, id: String(row.id), permissions: parsePermissions(row.permissions) };
         req.auth = user;
+        if (authOnly) return next();
         if (isAdmin(user) || user.permissions.includes('all')) return next();
         const allowed = required.some((permission) =>
           permission === 'admin' ? false : user.permissions.includes(permission)

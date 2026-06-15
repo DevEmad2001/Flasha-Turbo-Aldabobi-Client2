@@ -493,6 +493,7 @@ export default function Accounting() {
         totalCustomerDebts: adminDebts + staffDebts,
         totalProductCosts: purchaseCosts,
         totalInventoryCost: invCost,
+        lostItemsValue: Number(data?.overview?.lostItemsValue) || 0,
         totalExpenses: adminExp + staffExpenses,
         totalReturns: adminRet + staffReturns,
         totalNetProfit: adminProfit + staffProfitSum,
@@ -505,11 +506,12 @@ export default function Accounting() {
       totalCustomerDebts: emps.reduce((s, e) => s + (Number(e.customerDebts) || 0), 0),
       totalProductCosts: purchaseCosts,
       totalInventoryCost: invCost,
+      lostItemsValue: Number(data?.overview?.lostItemsValue) || 0,
       totalExpenses: emps.reduce((s, e) => s + (Number(e.expenses) || 0), 0),
       totalReturns: emps.reduce((s, e) => s + (Number(e.returnsValue) || 0), 0),
       totalNetProfit: emps.reduce((s, e) => s + (Number(e.profit) || 0), 0),
     };
-  }, [canManageAccounting, employeesData, adminData, inventoryItems]);
+  }, [canManageAccounting, employeesData, adminData, inventoryItems, data?.overview?.lostItemsValue]);
 
   const staffUi: UiAccount[] = useMemo(
     () =>
@@ -785,6 +787,9 @@ export default function Accounting() {
         <SummaryCard icon={CreditCard} iconBg="bg-destructive/10" iconClass="text-destructive" title={t("ذمم العملاء", "Customer debts")} value={overview.totalCustomerDebts} hint={t("تجميع الذمم", "Receivables total")} currency={currency} />
         <SummaryCard icon={ShoppingCart} iconBg="bg-amber-500/10" iconClass="text-amber-600 dark:text-amber-400" title={t("مشتريات المنتجات (تراكمي)", "Product purchases (cumulative)")} value={overview.totalProductCosts} hint={t("تكلفة إدخال المخزون", "Stock-in cost")} currency={currency} />
         <SummaryCard icon={Warehouse} iconBg="bg-blue-500/10" iconClass="text-blue-600 dark:text-blue-400" title={t("قيمة المخزون (تكلفة)", "Inventory value (cost)")} value={overview.totalInventoryCost} hint={t("تكلفة × كمية حالية", "Cost × qty on hand")} currency={currency} />
+        {(overview.lostItemsValue ?? 0) > 0 && (
+          <SummaryCard icon={Package} iconBg="bg-orange-500/10" iconClass="text-orange-600 dark:text-orange-400" title={t("قيمة المفقودات", "Lost items value")} value={overview.lostItemsValue ?? 0} hint={t("مخصومة من المخزون الفعلي", "Deducted from on-hand stock")} currency={currency} />
+        )}
         <SummaryCard icon={Receipt} iconBg="bg-destructive/10" iconClass="text-destructive" title={t("إجمالي المصروفات", "Total expenses")} value={overview.totalExpenses} hint={t("مصروفات الموظفين", "Staff expenses")} currency={currency} />
         <SummaryCard icon={RotateCcw} iconBg="bg-amber-500/10" iconClass="text-amber-600 dark:text-amber-400" title={t("إجمالي المرتجعات", "Total returns")} value={overview.totalReturns} hint={t("بسعر البيع الفعلي", "At actual sale price")} currency={currency} />
         {overview.totalNetProfit != null && (

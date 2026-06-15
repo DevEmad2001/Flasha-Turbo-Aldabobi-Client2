@@ -229,7 +229,7 @@ const LostItemsPage = () => {
     () =>
       sellerProducts.map((p: SellerAvailableProduct) => ({
         value: String(p.id),
-        label: p.name || String(p.id),
+        label: p.isExternal ? `${p.name || String(p.id)} (${t("خارجي", "External")})` : p.name || String(p.id),
         hint: `${t("متوفر", "avail")}: ${p.availableStock}`,
       })),
     [sellerProducts, t]

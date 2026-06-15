@@ -20,6 +20,7 @@ export interface SellerAvailableProduct {
   cost?: number;
   price?: number;
   availableStock: number;
+  isExternal?: boolean;
 }
 
 import { API_BASE_URL } from './config';

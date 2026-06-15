@@ -1,4 +1,5 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
 import { ProductVersionsPopover, ColoredVersionsList } from "@/components/ProductVersionsPopover";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import { Plus, Search, User, ShoppingCart, CreditCard, Banknote, Receipt, Wallet, Crown, Minus, Printer, Eye, Filter, AlertCircle, Check, X, Tag, Trash2, Edit, Users, ChevronDown, RotateCcw } from "lucide-react";
@@ -37,6 +38,7 @@ import {
   createSale,
   updateSale,
   deleteSale,
+  cancelSuspendedSale,
   getSaleExchangeEligibility,
   createSaleExchange,
   type SaleExchangeLine,
@@ -55,6 +57,7 @@ import {
   returnedQtyByInvoiceFromReturns,
 } from "@/lib/saleReturnsAdjust";
 import { formatPaymentBreakdownDisplay, payMethodLabelAr } from "@/lib/splitPaymentDisplay";
+import { printSaleInvoice, mapApiSaleToPrint } from "@/lib/printSaleInvoice";
 
 /** حقول ربط فاتورة بمرتجع — قد تصل من SQL Server بأحرف مختلفة */
 function pickSaleReissueField(
@@ -96,8 +99,10 @@ interface Sale {
   customer: Customer;
   items: SaleItem[];
   total: number;
-  paymentType: "كاش" | "تقسيط ذمة" | "فيزا" | "محفظة" | "مقسّم" | "كليك";
+  paymentType: "كاش" | "تقسيط ذمة" | "فيزا" | "محفظة" | "مقسّم" | "كليك" | "فاتورة معلقة";
   priceLevel: "VIP" | "متوسط" | "منخفض";
+  status?: string;
+  notes?: string;
   paidAmount: number;
   remainingAmount: number;
   employeeId: string;
@@ -121,6 +126,8 @@ export default function Sales() {
   const queryClient = useQueryClient();
   const isAdmin = user?.role === 'admin' || user?.role === 'مدير النظام';
   const canCreateSales = isAdmin || hasPermission('manage_sales') || hasPermission('create_sales');
+  const canCreateSuspended = isAdmin || hasPermission('manage_sales') || hasPermission('create_suspended_sales');
+  const canCancelSuspended = isAdmin || hasPermission('manage_sales') || hasPermission('cancel_suspended_sales') || hasPermission('create_suspended_sales') || hasPermission('delete_sales');
   const canEditSales = isAdmin || hasPermission('manage_sales') || hasPermission('edit_sales');
   const canDeleteSales = isAdmin || hasPermission('manage_sales') || hasPermission('delete_sales');
   const canCreateReturns = isAdmin || hasPermission('manage_returns') || hasPermission('create_returns');
@@ -137,7 +144,7 @@ export default function Sales() {
     queryFn: getEmployees 
   });
   
-  const { data: apiSales = [] } = useQuery({ 
+  const { data: apiSales = [], isLoading: salesLoading } = useQuery({ 
     queryKey: ['sales', isAdmin ? 'all' : user?.id], 
     queryFn: () => getSales(isAdmin ? undefined : user?.id || undefined)
   });
@@ -212,6 +219,39 @@ export default function Sales() {
       console.error(error);
       toast({ title: "خطأ", description: error instanceof Error ? error.message : "فشل حذف المبيعة", variant: "destructive" });
     }
+  });
+
+  const cancelSuspendedMutation = useMutation({
+    mutationFn: cancelSuspendedSale,
+    onSuccess: (data, saleId) => {
+      const cancelled = saleToCancel || sales.find((s) => String(s.id) === String(saleId));
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['employeeWarehouses'] });
+      if (cancelled?.employeeId) {
+        queryClient.invalidateQueries({ queryKey: ['employeeWarehouses', 'employee', cancelled.employeeId] });
+        queryClient.invalidateQueries({ queryKey: ['employeeRecord', cancelled.employeeId] });
+      }
+      queryClient.invalidateQueries({ queryKey: ['accountingDashboard'] });
+      const restoredToMain = (data as { stockRestoredTo?: string })?.stockRestoredTo === 'main';
+      toast({
+        title: "تم الإلغاء",
+        description: restoredToMain
+          ? "أُلغيت الفاتورة المعلقة وعادت المنتجات إلى المخزون الرئيسي (صفحة المنتجات)"
+          : "أُلغيت الفاتورة المعلقة وعادت المنتجات إلى مستودع الموظف (يظهر في «مسحوب» / «المتاح»)",
+      });
+      setIsCancelDialogOpen(false);
+      setSaleToCancel(null);
+      setIsViewDialogOpen(false);
+      setSelectedSale(null);
+    },
+    onError: (error) => {
+      toast({
+        title: "خطأ",
+        description: error instanceof Error ? error.message : "فشل إلغاء الفاتورة",
+        variant: "destructive",
+      });
+    },
   });
 
   // Transform API data to local format
@@ -298,22 +338,25 @@ export default function Sales() {
     
     // Determine payment type and price level (simplified logic or default)
     const paymentType = (
-      sale.paymentMethod === "credit"
-        ? "تقسيط ذمة"
-        : sale.paymentMethod === "card"
-          ? "فيزا"
-          : sale.paymentMethod === "wallet"
-            ? "محفظة"
-            : sale.paymentMethod === "split"
-              ? "مقسّم"
-              : sale.paymentMethod === "click"
-                ? "كليك"
-                : "كاش"
-    ) as any;
+      sale.paymentMethod === "suspended"
+        ? "فاتورة معلقة"
+        : sale.paymentMethod === "credit"
+          ? "تقسيط ذمة"
+          : sale.paymentMethod === "card"
+            ? "فيزا"
+            : sale.paymentMethod === "wallet"
+              ? "محفظة"
+              : sale.paymentMethod === "split"
+                ? "مقسّم"
+                : sale.paymentMethod === "click"
+                  ? "كليك"
+                  : "كاش"
+    ) as Sale["paymentType"];
     
     return {
       id: sale.id,
-      status: (sale as any).status,
+      status: sale.status,
+      notes: sale.notes != null ? String(sale.notes) : undefined,
       reissuedFromInvoiceId: pickSaleReissueField(sale as unknown as Record<string, unknown>, "reissuedFromInvoiceId"),
       reissueSourceReturnId: pickSaleReissueField(sale as unknown as Record<string, unknown>, "reissueSourceReturnId"),
       customer,
@@ -349,6 +392,10 @@ export default function Sales() {
 
   const returnedQtyByInvoice = useMemo(() => returnedQtyByInvoiceFromReturns(apiReturns), [apiReturns]);
 
+  const [showUnpaidOnly, setShowUnpaidOnly] = useState(false);
+  const [showSuspendedOnly, setShowSuspendedOnly] = useState(false);
+  const [showCancelledOnly, setShowCancelledOnly] = useState(false);
+
   const getReturnedQty = (invoiceId: string, productId: string) =>
     getReturnedQtyForInvoice(returnedQtyByInvoice, invoiceId, productId);
 
@@ -363,7 +410,12 @@ export default function Sales() {
     Array.from(returnedQtyByInvoice.get(String(invoiceId))?.values() || []).some((qty) => (Number(qty) || 0) > 0);
 
   const visibleSales = useMemo(() => {
-    let list = sales.filter(s => s.status !== 'cancelled' && s.status !== 'ملغي');
+    let list = sales;
+    if (showCancelledOnly) {
+      list = list.filter((s) => s.status === 'cancelled' || s.status === 'ملغي');
+    } else {
+      list = list.filter((s) => s.status !== 'cancelled' && s.status !== 'ملغي');
+    }
     if (!isAdmin) {
       const uid = user?.id;
       if (!uid) return [];
@@ -389,7 +441,7 @@ export default function Sales() {
       );
       return { ...sale, total: adj.total, remainingAmount: adj.remainingAmount, paidAmount: adj.paidAmount };
     });
-  }, [sales, apiSales, isAdmin, user?.id, returnedQtyByInvoice]);
+  }, [sales, apiSales, isAdmin, user?.id, returnedQtyByInvoice, showCancelledOnly]);
 
   const categories = useMemo(() => [...new Set(products.map(p => p.category))], [products]);
 
@@ -402,6 +454,7 @@ export default function Sales() {
   const [editingSaleOriginalQtyByProduct, setEditingSaleOriginalQtyByProduct] = useState<Record<string, number>>({});
   const [isViewDialogOpen, setIsViewDialogOpen] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+  const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
   const [exchangeSale, setExchangeSale] = useState<Sale | null>(null);
   const [exchangeReason, setExchangeReason] = useState("");
   const [exchangeRows, setExchangeRows] = useState<ExchangeRowDraft[]>([{ productId: "", quantity: "" }]);
@@ -583,7 +636,12 @@ export default function Sales() {
     });
   };
   const [saleToDelete, setSaleToDelete] = useState<Sale | null>(null);
-  const [showUnpaidOnly, setShowUnpaidOnly] = useState(false);
+  const [saleToCancel, setSaleToCancel] = useState<Sale | null>(null);
+  const [saleNotes, setSaleNotes] = useState("");
+  const [completeSuspendedDialog, setCompleteSuspendedDialog] = useState(false);
+  const [completePaymentType, setCompletePaymentType] = useState<"كاش" | "تقسيط ذمة" | "فيزا" | "محفظة">("كاش");
+  const [completePaidAmount, setCompletePaidAmount] = useState("");
+  const [completeDueDate, setCompleteDueDate] = useState("");
   const [newPaymentAmount, setNewPaymentAmount] = useState("");
   const [nextDueDate, setNextDueDate] = useState("");
   const printRef = useRef<HTMLDivElement>(null);
@@ -777,6 +835,12 @@ export default function Sales() {
     products,
   ]);
 
+  useEffect(() => {
+    if (isAddDialogOpen && !editingSaleId && !canCreateSales && canCreateSuspended) {
+      setPaymentType("فاتورة معلقة");
+    }
+  }, [isAddDialogOpen, editingSaleId, canCreateSales, canCreateSuspended]);
+
   // Ensure seller defaults to current user once available
   useEffect(() => {
     if (!selectedSellerId && user?.id) {
@@ -818,6 +882,12 @@ export default function Sales() {
       s.customer.name.includes(searchQuery) ||
       s.customer.phone.includes(searchQuery);
     
+    if (showCancelledOnly) {
+      return matchesSearch;
+    }
+    if (showSuspendedOnly) {
+      return matchesSearch && s.status === "suspended";
+    }
     if (showUnpaidOnly) {
       return matchesSearch && s.remainingAmount > 0;
     }
@@ -852,6 +922,26 @@ export default function Sales() {
 
   const handleAddSale = async () => {
     if (isSaleSubmitting || createSaleMutation.isPending || updateSaleMutation.isPending) return;
+
+    if (!editingSaleId) {
+      if (paymentType === "فاتورة معلقة" && !canCreateSuspended) {
+        toast({
+          title: "صلاحية غير متوفرة",
+          description: "ليس لديك صلاحية إنشاء فواتير معلقة",
+          variant: "destructive",
+        });
+        return;
+      }
+      if (paymentType !== "فاتورة معلقة" && !canCreateSales) {
+        toast({
+          title: "صلاحية غير متوفرة",
+          description: "ليس لديك صلاحية إنشاء مبيعات",
+          variant: "destructive",
+        });
+        return;
+      }
+    }
+
     setIsSaleSubmitting(true);
     let customerId = selectedCustomerId;
     let customerName = "";
@@ -939,10 +1029,12 @@ export default function Sales() {
     total = finalTotal;
 
     // Fix: Ensure paid amount is total for non-credit payment types
-    const paid = (paymentType === "كاش" || paymentType === "فيزا" || paymentType === "محفظة") 
-      ? total 
-      : (parseFloat(paidAmount) || 0);
-    const remaining = total - paid;
+    const paid = paymentType === "فاتورة معلقة"
+      ? 0
+      : (paymentType === "كاش" || paymentType === "فيزا" || paymentType === "محفظة")
+        ? total
+        : (parseFloat(paidAmount) || 0);
+    const remaining = paymentType === "فاتورة معلقة" ? total : total - paid;
 
     // Validation: Ensure paid amount doesn't exceed total for credit
     if (paymentType === "تقسيط ذمة" && paid > total) {
@@ -1016,6 +1108,17 @@ export default function Sales() {
 
     const effectiveSellerId = isAdmin ? (selectedSellerId || user?.id || "1") : (user?.id || "1");
     const seller = apiEmployees.find(e => e.id === effectiveSellerId);
+    const paymentMethodApi =
+      paymentType === "فاتورة معلقة"
+        ? "suspended"
+        : paymentType === "كاش"
+          ? "cash"
+          : paymentType === "فيزا"
+            ? "card"
+            : paymentType === "محفظة"
+              ? "wallet"
+              : "credit";
+
     const apiSaleData = {
       products: selectedItems.map(item => ({
         productId: item.productId,
@@ -1029,7 +1132,7 @@ export default function Sales() {
       discount_percentage: Math.min(100, Math.max(0, Number(discountPercentage))),
       discount_amount: discountAmount,
       final_total: total,
-      paymentMethod: (paymentType === "كاش" ? 'cash' : paymentType === "فيزا" ? 'card' : paymentType === "محفظة" ? 'wallet' : 'credit') as any,
+      paymentMethod: paymentMethodApi as any,
       paidAmount: paid,
       remainingAmount: remaining,
       employeeId: effectiveSellerId,
@@ -1037,6 +1140,8 @@ export default function Sales() {
       customerId: customerId,
       customerName: customerName,
       dueDate: paymentType === "تقسيط ذمة" ? dueDate : null,
+      ...(saleNotes.trim() ? { notes: saleNotes.trim() } : {}),
+      ...(paymentType === "فاتورة معلقة" ? { status: "suspended" } : {}),
       ...(editingSaleId ? {} : { createdAt: new Date().toISOString() }),
       ...(paid > 0 ? { lastPaymentDate: new Date().toISOString() } : {}),
     };
@@ -1060,6 +1165,7 @@ export default function Sales() {
     setPaidAmount("");
     setDueDate("");
     setManualTotal("");
+    setSaleNotes("");
     setSelectedCategories([]);
     setSelectedExternal(null);
     setExternalQuantity("");
@@ -1427,6 +1533,7 @@ export default function Sales() {
     "محفظة": "bg-purple-500/10 text-purple-500 border-purple-500/20",
     "مقسّم": "bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/25",
     "كليك": "bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/25",
+    "فاتورة معلقة": "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/25",
   };
 
   const priceLevelColors = {
@@ -1438,253 +1545,130 @@ export default function Sales() {
   const isExternalSaleItem = (productId: string) => String(productId).startsWith("ext:");
 
   const handlePrintInvoice = (sale: Sale) => {
-    const employeeNameToShow = isAdmin ? sale.employeeName : (user?.username || (user?.name ? "أنت" : "—"));
-    const invoiceEsc = (s: string) =>
-      String(s ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    const invoiceDiscount = Number(sale.discount) || 0;
-    const subtotalBeforeDiscount = sale.items.reduce(
-      (sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.sellingPrice) || 0),
-      0
-    );
-    const printContent = `
-      <!DOCTYPE html>
-      <html dir="rtl" lang="ar">
-      <head>
-        <meta charset="UTF-8">
-        <title>فاتورة ${sale.id}</title>
-        <style>
-          @page { margin: 0; size: 80mm auto; }
-          * { margin: 0; padding: 0; box-sizing: border-box; }
-          body {
-            font-family: system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
-            background: #fff;
-            color: #000;
-            font-size: 11px;
-            line-height: 1.4;
-            padding: 8px 0;
-            width: 80mm;
-            margin: 0 auto;
-          }
-          @media print {
-            @page { margin: 0; size: 80mm auto; }
-            body { padding: 0; width: 80mm; }
-          }
-          .receipt { padding: 4px 8px; }
-          .receipt-header { text-align: center; padding-bottom: 6px; }
-          .receipt-logo { font-size: 20px; font-weight: 800; letter-spacing: 2px; }
-          .receipt-logo span { color: #2563eb; }
-          .receipt-company { font-size: 10px; color: #555; margin-top: 2px; }
-          .dash-divider { border: none; border-top: 1px dashed #000; margin: 6px 0; }
+    const api = apiSales.find((s) => String(s.id) === String(sale.id));
+    const printBase = api
+      ? { ...api, notes: sale.notes ?? (api as { notes?: string }).notes }
+      : {
+          id: sale.id,
+          customerName: sale.customer.name,
+          createdAt: sale.date,
+          paymentMethod:
+            sale.paymentType === "فاتورة معلقة"
+              ? "suspended"
+              : sale.paymentType === "تقسيط ذمة"
+                ? "credit"
+                : sale.paymentType === "فيزا"
+                  ? "card"
+                  : sale.paymentType === "محفظة"
+                    ? "wallet"
+                    : "cash",
+          discount: sale.discount,
+          discount_percentage: sale.discount_percentage,
+          discount_amount: sale.discount,
+          final_total: sale.final_total ?? sale.total,
+          total: sale.total,
+          paidAmount: sale.paidAmount,
+          remainingAmount: sale.remainingAmount,
+          notes: sale.notes,
+          products: sale.items.map((it) => ({
+            productId: it.productId,
+            productName: it.productName,
+            quantity: it.quantity,
+            price: it.sellingPrice,
+          })),
+        };
+    const printData = mapApiSaleToPrint(printBase as Record<string, unknown>);
+    printData.paymentType = sale.paymentType;
+    if (sale.notes) printData.notes = sale.notes;
+    printSaleInvoice(printData, sale.employeeName);
+  };
 
-          .invoice-type { text-align: center; font-weight: 700; font-size: 13px; padding: 4px 0; }
+  const openCompleteSuspendedDialog = () => {
+    if (!selectedSale) return;
+    setCompletePaymentType("كاش");
+    setCompletePaidAmount(String(selectedSale.total));
+    setCompleteDueDate("");
+    setCompleteSuspendedDialog(true);
+  };
 
-          .info-table { width: 100%; border-collapse: collapse; font-size: 10px; }
-          .info-table td { padding: 1px 0; vertical-align: top; }
-          .info-label { color: #555; white-space: nowrap; padding-inline-end: 8px; }
-          .info-value { font-weight: 500; }
+  const handleCompleteSuspendedSale = () => {
+    if (!selectedSale || updateSaleMutation.isPending) return;
 
-          .items-table { width: 100%; border-collapse: collapse; margin: 2px 0; }
-          .items-table th {
-            font-size: 10px; font-weight: 600; padding: 4px 2px;
-            border-bottom: 1px solid #000; white-space: nowrap;
-          }
-          .items-table td { padding: 3px 2px; border-bottom: 1px dotted #ccc; vertical-align: top; }
-          .items-table tr:last-child td { border-bottom: none; }
-          .iqty { width: 10%; text-align: center; white-space: nowrap; }
-          .iname { width: 45%; text-align: start; word-break: break-word; }
-          .iprice { width: 22%; text-align: right; white-space: nowrap; }
-          .itotal { width: 23%; text-align: right; white-space: nowrap; font-weight: 500; }
+    const total = selectedSale.total;
+    const paid =
+      completePaymentType === "كاش" || completePaymentType === "فيزا" || completePaymentType === "محفظة"
+        ? total
+        : parseFloat(completePaidAmount) || 0;
 
-          .summary { margin-top: 4px; }
-          .srow {
-            display: flex; justify-content: space-between;
-            padding: 2px 0; font-size: 11px;
-          }
-          .srow.gtotal {
-            font-size: 15px; font-weight: 800; padding: 6px 0;
-            margin-top: 4px;
-            border-top: 2px solid #000;
-            border-bottom: 2px solid #000;
-          }
-          .srow.pay {
-            margin-top: 6px; padding-top: 4px;
-            border-top: 1px dashed #000; font-weight: 600;
-          }
-          .srow.remaining { color: #d97706; font-weight: 600; }
-
-          .reissue-banner {
-            text-align: center; font-size: 10px; font-weight: 600;
-            padding: 4px 0; color: #555;
-          }
-          .reissue-banner small { display: block; font-weight: 400; font-size: 9px; }
-
-          .payments-table { width: 100%; border-collapse: collapse; margin: 2px 0; font-size: 9px; }
-          .payments-table th { font-weight: 600; padding: 3px 2px; border-bottom: 1px solid #000; text-align: start; }
-          .payments-table td { padding: 2px; border-bottom: 1px dotted #ccc; }
-
-          .receipt-footer { text-align: center; padding-top: 8px; font-size: 10px; color: #555; }
-          .receipt-footer .copy { font-size: 9px; color: #999; margin-top: 4px; }
-
-          @media print {
-            body { padding: 0; }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="receipt">
-
-          <div class="receipt-header">
-            <div class="receipt-logo">FLASHA</div>
-            <div class="receipt-company">نظام إدارة المخزون والمبيعات</div>
-          </div>
-
-          <hr class="dash-divider" />
-
-          <div class="invoice-type">فاتورة مبيعات</div>
-
-          <hr class="dash-divider" />
-
-          <table class="info-table">
-            <tr>
-              <td class="info-label">رقم الفاتورة</td>
-              <td class="info-value">${sale.id}</td>
-            </tr>
-            <tr>
-              <td class="info-label">العميل</td>
-              <td class="info-value">${invoiceEsc(sale.customer.name)}${sale.customer.phone ? ` (${invoiceEsc(sale.customer.phone)})` : ""}</td>
-            </tr>
-            <tr>
-              <td class="info-label">الكاشير</td>
-              <td class="info-value">${invoiceEsc(employeeNameToShow)}</td>
-            </tr>
-            <tr>
-              <td class="info-label">التاريخ</td>
-              <td class="info-value">${sale.date}</td>
-            </tr>
-            <tr>
-              <td class="info-label">طريقة الدفع</td>
-              <td class="info-value">${sale.paymentType}</td>
-            </tr>
-          </table>
-
-          ${sale.reissueSourceReturnId || sale.reissuedFromInvoiceId ? `
-          <div class="reissue-banner">
-            تقيد من أصل مرتجع
-            <small>مرتجع #${sale.reissueSourceReturnId ?? "—"}${sale.reissuedFromInvoiceId ? ` · الفاتورة الأصلية الملغاة #${sale.reissuedFromInvoiceId}` : ""}</small>
-          </div>
-          ` : ""}
-
-          <hr class="dash-divider" />
-
-          <table class="items-table">
-            <thead>
-              <tr>
-                <th class="iqty">ع</th>
-                <th class="iname">الصنف</th>
-                <th class="iprice">السعر</th>
-                <th class="itotal">الإجمالي</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${sale.items.map((item) => {
-                const qty = Number(item.quantity) || 0;
-                const unit = Number(item.sellingPrice) || 0;
-                const lineTotal = qty * unit;
-                return `
-                <tr>
-                  <td class="iqty">${qty}</td>
-                  <td class="iname">${invoiceEsc(item.productName)}</td>
-                  <td class="iprice">${formatMoney(unit)}</td>
-                  <td class="itotal">${formatMoney(lineTotal)}</td>
-                </tr>
-              `;
-              }).join("")}
-            </tbody>
-          </table>
-
-          <hr class="dash-divider" />
-
-          <div class="summary">
-            <div class="srow">
-              <span>المجموع الفرعي</span>
-              <span>${formatMoney(subtotalBeforeDiscount)}</span>
-            </div>
-            ${(sale.discount_percentage ?? invoiceDiscount) > 0 ? `<div class="srow">
-              <span>الخصم${sale.discount_percentage ? ` (${Number(sale.discount_percentage)}%)` : ""}</span>
-              <span>${formatMoney(invoiceDiscount)}</span>
-            </div>` : ""}
-            <div class="srow gtotal">
-              <span>الإجمالي</span>
-              <span>${sale.final_total ?? sale.total}</span>
-            </div>
-            ${sale.paidAmount > 0 ? `<div class="srow">
-              <span>المدفوع</span>
-              <span>${sale.paidAmount}</span>
-            </div>` : ""}
-            ${sale.remainingAmount > 0 ? `<div class="srow remaining">
-              <span>المتبقي</span>
-              <span>${sale.remainingAmount}</span>
-            </div>` : ""}
-            ${sale.dueDate && (sale.paymentType === "تقسيط ذمة" || sale.remainingAmount > 0) ? `<div class="srow">
-              <span>تاريخ الاستحقاق</span>
-              <span>${String(sale.dueDate).slice(0, 10)}</span>
-            </div>` : ""}
-            ${sale.paymentType === "مقسّم" && sale.payments?.length ? `<div class="srow pay">
-              <span>تفاصيل المقسّم</span>
-              <span>${formatPaymentBreakdownDisplay(sale.payments, "ar")}</span>
-            </div>` : ""}
-          </div>
-
-          ${(sale.payments && sale.payments.length > 0) ? `
-          <hr class="dash-divider" />
-          <div style="font-size:10px;font-weight:600;margin-bottom:2px;">سجل التسديدات</div>
-          <table class="payments-table">
-            <thead>
-              <tr>
-                <th>التاريخ</th>
-                <th>المبلغ</th>
-                <th>طريقة السداد</th>
-                <th>استحقاق بعد الدفع</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${sale.payments.map((p) => `
-                <tr>
-                  <td>${String(p.date).replace('T', ' ').slice(0, 16)}</td>
-                  <td>${p.amount}</td>
-                  <td>${p.payMethod ? payMethodLabelAr(p.payMethod) : "—"}</td>
-                  <td>${p.dueAfterPayment ? String(p.dueAfterPayment).slice(0, 10) : '—'}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-          ` : ''}
-
-          <hr class="dash-divider" />
-
-          <div class="receipt-footer">
-            <div>شكراً لتعاملكم معنا</div>
-            <div class="copy">فاتورة غير معتمدة</div>
-          </div>
-
-        </div>
-        <script>
-          window.onload = function() { window.print(); window.close(); };
-        </script>
-      </body>
-      </html>
-    `;
-    
-    const printWindow = window.open('', '_blank');
-    if (printWindow) {
-      printWindow.document.write(printContent);
-      printWindow.document.close();
-      printWindow.print();
+    if (paid < 0 || paid > total) {
+      toast({
+        title: "خطأ في المبلغ",
+        description: "يرجى إدخال مبلغ صحيح",
+        variant: "destructive",
+      });
+      return;
     }
+
+    if (completePaymentType === "تقسيط ذمة" && paid < total && !completeDueDate) {
+      toast({
+        title: "بيانات ناقصة",
+        description: "يجب إدخال تاريخ الاستحقاق لمبيعات الذمة",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const remaining = total - paid;
+    const paymentMethod =
+      completePaymentType === "كاش"
+        ? "cash"
+        : completePaymentType === "فيزا"
+          ? "card"
+          : completePaymentType === "محفظة"
+            ? "wallet"
+            : "credit";
+    const newPaymentType: Sale["paymentType"] =
+      completePaymentType === "كاش"
+        ? "كاش"
+        : completePaymentType === "فيزا"
+          ? "فيزا"
+          : completePaymentType === "محفظة"
+            ? "محفظة"
+            : "تقسيط ذمة";
+    const newStatus = remaining === 0 ? "completed" : "pending";
+
+    updateSaleMutation.mutate({
+      id: selectedSale.id,
+      data: {
+        paymentMethod,
+        paidAmount: paid,
+        remainingAmount: remaining,
+        status: newStatus,
+        lastPaymentDate: paid > 0 ? new Date().toISOString() : undefined,
+        dueDate:
+          completePaymentType === "تقسيط ذمة" && remaining > 0
+            ? completeDueDate
+            : remaining === 0
+              ? null
+              : undefined,
+      },
+    });
+
+    setCompleteSuspendedDialog(false);
+    setSelectedSale({
+      ...selectedSale,
+      paymentType: remaining === 0 ? "كاش" : newPaymentType,
+      paidAmount: paid,
+      remainingAmount: remaining,
+      status: newStatus,
+      dueDate:
+        completePaymentType === "تقسيط ذمة" && remaining > 0
+          ? completeDueDate
+          : remaining === 0
+            ? null
+            : selectedSale.dueDate,
+      lastPaymentDate: paid > 0 ? new Date().toISOString() : selectedSale.lastPaymentDate,
+    });
   };
 
   const handleEditSale = async (sale: Sale) => {
@@ -1739,6 +1723,7 @@ export default function Sales() {
     setSelectedSellerId(String(sale.employeeId || user?.id || ""));
     setSelectedCustomerId(sale.customer.id);
     setDiscountPercentage(sale.discount_percentage ?? 0);
+    setSaleNotes(sale.notes ?? "");
     setPaymentType(sale.paymentType);
     setPriceLevel(sale.priceLevel);
 
@@ -1783,6 +1768,18 @@ export default function Sales() {
     setIsDeleteDialogOpen(true);
   };
 
+  const handleCancelSuspendedSale = (sale: Sale) => {
+    if (sale.status !== "suspended") return;
+    setSaleToCancel(sale);
+    setIsCancelDialogOpen(true);
+  };
+
+  const confirmCancelSuspendedSale = () => {
+    if (saleToCancel) {
+      cancelSuspendedMutation.mutate(saleToCancel.id);
+    }
+  };
+
   const confirmDeleteSale = () => {
     if (saleToDelete) {
       deleteSaleMutation.mutate(saleToDelete.id);
@@ -1795,6 +1792,52 @@ export default function Sales() {
     setNextDueDate("");
     setIsViewDialogOpen(true);
   };
+
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pendingOpenSaleId = searchParams.get("saleId");
+  const pendingSuspendedFilter = searchParams.get("suspended") === "1";
+  const openedSaleFromUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (pendingSuspendedFilter) {
+      setShowSuspendedOnly(true);
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("suspended");
+        return next;
+      }, { replace: true });
+    }
+  }, [pendingSuspendedFilter, setSearchParams]);
+
+  useEffect(() => {
+    if (!pendingOpenSaleId || salesLoading) return;
+    if (openedSaleFromUrlRef.current === pendingOpenSaleId) return;
+
+    openedSaleFromUrlRef.current = pendingOpenSaleId;
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete("saleId");
+      return next;
+    }, { replace: true });
+
+    const sale = sales.find((s) => String(s.id) === String(pendingOpenSaleId));
+    if (!sale) {
+      toast({
+        title: "فاتورة غير موجودة",
+        description: "لم يتم العثور على الفاتورة المطلوبة أو ليس لديك صلاحية عرضها.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (sale.status === "suspended") {
+      setShowSuspendedOnly(true);
+    }
+    setSelectedSale(sale);
+    setNewPaymentAmount("");
+    setNextDueDate("");
+    setIsViewDialogOpen(true);
+  }, [pendingOpenSaleId, sales, salesLoading, setSearchParams]);
 
   const hasValidationErrors = Object.keys(priceErrors).length > 0;
 
@@ -1827,14 +1870,14 @@ export default function Sales() {
           if (!open) resetForm();
           else if (!editingSaleId && user?.id) setSelectedSellerId(user.id);
         }}>
-          {canCreateSales && (
+          {canCreateSales || canCreateSuspended ? (
           <DialogTrigger asChild>
             <Button className="gap-2">
               <Plus size={20} />
               عملية بيع جديدة
             </Button>
           </DialogTrigger>
-          )}
+          ) : null}
           <DialogContent className="max-w-lg overflow-hidden">
             <DialogHeader>
               <DialogTitle className="text-lg">{editingSaleId ? "تعديل عملية بيع" : "إنشاء عملية بيع"}</DialogTitle>
@@ -1842,7 +1885,7 @@ export default function Sales() {
             <ScrollArea className="max-h-[80vh] pr-2">
               <div className="space-y-4 mt-3">
               {/* الموظف البائع: للأدمن قائمة قابلة للتعديل، للموظف العادي يثبت اسمه والمعطل */}
-              {canCreateSales && (
+              {canCreateSales || canCreateSuspended ? (
                 <div>
                   <Label className="text-sm font-semibold mb-2 block">الموظف البائع</Label>
                   {isAdmin ? (
@@ -1874,7 +1917,7 @@ export default function Sales() {
                     </p>
                   )}
                 </div>
-              )}
+              ) : null}
               {/* Customer Selection - Compact */}
               <div>
                 <Label className="text-sm font-semibold mb-2 block">العميل</Label>
@@ -2315,10 +2358,22 @@ export default function Sales() {
                 )}
               </div>
 
+              {/* Invoice notes */}
+              <div>
+                <Label className="text-sm font-semibold mb-2 block">تعليق الفاتورة</Label>
+                <Textarea
+                  value={saleNotes}
+                  onChange={(e) => setSaleNotes(e.target.value)}
+                  placeholder="ملاحظات اختيارية على الفاتورة..."
+                  className="min-h-[72px] text-sm"
+                />
+              </div>
+
               {/* Payment Type - Compact */}
               <div>
                 <Label className="text-sm font-semibold mb-2 block">طريقة الدفع</Label>
-                <div className="grid grid-cols-4 gap-1">
+                <div className={`grid gap-1 ${canCreateSuspended ? "grid-cols-5" : "grid-cols-4"}`}>
+                  {canCreateSales && (
                   <Button
                     variant={paymentType === "كاش" ? "default" : "outline"}
                     className="h-9 flex-col gap-0.5 px-1"
@@ -2327,6 +2382,8 @@ export default function Sales() {
                     <Banknote size={14} />
                     <span className="text-[10px]">كاش</span>
                   </Button>
+                  )}
+                  {canCreateSales && (
                   <Button
                     variant={paymentType === "تقسيط ذمة" ? "default" : "outline"}
                     className="h-9 flex-col gap-0.5 px-1"
@@ -2335,6 +2392,8 @@ export default function Sales() {
                     <CreditCard size={14} />
                     <span className="text-[10px]">ذمة</span>
                   </Button>
+                  )}
+                  {canCreateSales && (
                   <Button
                     variant={paymentType === "فيزا" ? "default" : "outline"}
                     className="h-9 flex-col gap-0.5 px-1"
@@ -2343,6 +2402,8 @@ export default function Sales() {
                     <CreditCard size={14} />
                     <span className="text-[10px]">فيزا</span>
                   </Button>
+                  )}
+                  {canCreateSales && (
                   <Button
                     variant={paymentType === "محفظة" ? "default" : "outline"}
                     className="h-9 flex-col gap-0.5 px-1"
@@ -2351,6 +2412,17 @@ export default function Sales() {
                     <Wallet size={14} />
                     <span className="text-[10px]">محفظة</span>
                   </Button>
+                  )}
+                  {canCreateSuspended && (
+                  <Button
+                    variant={paymentType === "فاتورة معلقة" ? "default" : "outline"}
+                    className="h-9 flex-col gap-0.5 px-1"
+                    onClick={() => setPaymentType("فاتورة معلقة")}
+                  >
+                    <AlertCircle size={14} />
+                    <span className="text-[10px]">معلقة</span>
+                  </Button>
+                  )}
                 </div>
 
                 {paymentType === "تقسيط ذمة" && (
@@ -2435,10 +2507,44 @@ export default function Sales() {
         <Button
           variant={showUnpaidOnly ? "default" : "outline"}
           className="gap-2"
-          onClick={() => setShowUnpaidOnly(!showUnpaidOnly)}
+          onClick={() => {
+            setShowUnpaidOnly(!showUnpaidOnly);
+            if (!showUnpaidOnly) {
+              setShowSuspendedOnly(false);
+              setShowCancelledOnly(false);
+            }
+          }}
         >
           <Filter size={18} />
           {showUnpaidOnly ? "عرض الكل" : "الفواتير غير المسددة"}
+        </Button>
+        <Button
+          variant={showSuspendedOnly ? "default" : "outline"}
+          className="gap-2"
+          onClick={() => {
+            setShowSuspendedOnly(!showSuspendedOnly);
+            if (!showSuspendedOnly) {
+              setShowUnpaidOnly(false);
+              setShowCancelledOnly(false);
+            }
+          }}
+        >
+          <AlertCircle size={18} />
+          {showSuspendedOnly ? "عرض الكل" : "فواتير معلقة"}
+        </Button>
+        <Button
+          variant={showCancelledOnly ? "default" : "outline"}
+          className="gap-2"
+          onClick={() => {
+            setShowCancelledOnly(!showCancelledOnly);
+            if (!showCancelledOnly) {
+              setShowUnpaidOnly(false);
+              setShowSuspendedOnly(false);
+            }
+          }}
+        >
+          <X size={18} />
+          {showCancelledOnly ? "عرض الكل" : "فواتير ملغاة"}
         </Button>
       </div>
 
@@ -2526,6 +2632,18 @@ export default function Sales() {
                     <Badge variant="outline" className={priceLevelColors[sale.priceLevel]}>
                       {sale.priceLevel}
                     </Badge>
+                    {sale.status === "suspended" && (
+                      <Badge variant="outline" className="border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-600">
+                        <AlertCircle size={12} className="ml-1" />
+                        معلقة
+                      </Badge>
+                    )}
+                    {(sale.status === "cancelled" || sale.status === "ملغي") && (
+                      <Badge variant="outline" className="border-red-400 bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-300 dark:border-red-600">
+                        <X size={12} className="ml-1" />
+                        ملغاة
+                      </Badge>
+                    )}
                     {isReadOnly && (
                       <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400">
                         مرتجعة
@@ -2606,7 +2724,7 @@ export default function Sales() {
                     <Edit size={18} />
                   </Button>
                   )}
-                  {canDeleteSales && !isReadOnly && (
+                  {canDeleteSales && !isReadOnly && sale.status !== "suspended" && (
                   <Button
                     variant="outline"
                     size="icon"
@@ -2617,6 +2735,21 @@ export default function Sales() {
                     }}
                   >
                     <Trash2 size={18} />
+                  </Button>
+                  )}
+                  {(sale.status === "suspended" && canCancelSuspended && !isReadOnly) && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-destructive hover:text-destructive gap-1"
+                    title="إلغاء الفاتورة المعلقة"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleCancelSuspendedSale(sale);
+                    }}
+                  >
+                    <X size={16} />
+                    إلغاء
                   </Button>
                   )}
                   <Button
@@ -2742,6 +2875,13 @@ export default function Sales() {
                 </div>
               )}
 
+              {selectedSale.notes && (
+                <div className="p-4 rounded-lg bg-muted/30 border border-border">
+                  <h4 className="font-semibold mb-2 text-sm text-muted-foreground">تعليق الفاتورة</h4>
+                  <p className="text-sm leading-relaxed">{selectedSale.notes}</p>
+                </div>
+              )}
+
               {/* Badges */}
               <div className="flex gap-2 flex-wrap">
                 <Badge variant="outline" className={paymentColors[selectedSale.paymentType]}>
@@ -2764,6 +2904,12 @@ export default function Sales() {
                   <Badge className="bg-success/10 text-success border-success/20">
                     <Check size={12} className="ml-1" />
                     مسدد بالكامل
+                  </Badge>
+                )}
+                {selectedSale.status === "suspended" && (
+                  <Badge variant="outline" className="border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-600">
+                    <AlertCircle size={12} className="ml-1" />
+                    فاتورة معلقة
                   </Badge>
                 )}
                 {selectedSale.items.some((it) => isExternalSaleItem(it.productId)) && (
@@ -2887,7 +3033,36 @@ export default function Sales() {
               )}
 
               {/* Add Payment Section */}
-              {selectedSale.remainingAmount > 0 && (
+              {selectedSale.status === "suspended" && (
+                <div className="p-4 rounded-lg bg-amber-500/5 border border-amber-500/25">
+                  <h4 className="font-semibold mb-3 flex items-center gap-2">
+                    <AlertCircle size={18} />
+                    فاتورة معلقة
+                  </h4>
+                  <p className="text-sm text-muted-foreground mb-3">
+                    يمكنك إتمام الفاتورة باختيار طريقة الدفع وتسجيل المبلغ المدفوع، أو إلغاء الفاتورة لإرجاع المنتجات إلى المستودع.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button onClick={openCompleteSuspendedDialog} className="gap-2">
+                      <Check size={16} />
+                      إتمام الفاتورة
+                    </Button>
+                    {canCancelSuspended && (
+                      <Button
+                        variant="outline"
+                        className="gap-2 text-destructive border-destructive/30 hover:bg-destructive/10"
+                        onClick={() => handleCancelSuspendedSale(selectedSale)}
+                        disabled={cancelSuspendedMutation.isPending}
+                      >
+                        <X size={16} />
+                        إلغاء الفاتورة
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {selectedSale.remainingAmount > 0 && selectedSale.status !== "suspended" && (
                 <div className="p-4 rounded-lg bg-warning/5 border border-warning/20">
                   <h4 className="font-semibold mb-3 flex items-center gap-2">
                     <Banknote size={18} />
@@ -2935,6 +3110,103 @@ export default function Sales() {
               )}
               </div>
             </ScrollArea>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Complete Suspended Invoice Dialog */}
+      <Dialog open={completeSuspendedDialog} onOpenChange={setCompleteSuspendedDialog}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>إتمام الفاتورة المعلقة</DialogTitle>
+          </DialogHeader>
+          {selectedSale && (
+            <div className="space-y-4 mt-2">
+              <p className="text-sm text-muted-foreground">
+                إجمالي الفاتورة: <span className="font-semibold text-foreground">{selectedSale.total} د.أ</span>
+              </p>
+              <div>
+                <Label className="text-sm font-semibold mb-2 block">طريقة الدفع</Label>
+                <div className="grid grid-cols-4 gap-1">
+                  <Button
+                    variant={completePaymentType === "كاش" ? "default" : "outline"}
+                    className="h-9 flex-col gap-0.5 px-1"
+                    onClick={() => {
+                      setCompletePaymentType("كاش");
+                      setCompletePaidAmount(String(selectedSale.total));
+                    }}
+                  >
+                    <Banknote size={14} />
+                    <span className="text-[10px]">كاش</span>
+                  </Button>
+                  <Button
+                    variant={completePaymentType === "تقسيط ذمة" ? "default" : "outline"}
+                    className="h-9 flex-col gap-0.5 px-1"
+                    onClick={() => {
+                      setCompletePaymentType("تقسيط ذمة");
+                      setCompletePaidAmount("");
+                    }}
+                  >
+                    <CreditCard size={14} />
+                    <span className="text-[10px]">ذمة</span>
+                  </Button>
+                  <Button
+                    variant={completePaymentType === "فيزا" ? "default" : "outline"}
+                    className="h-9 flex-col gap-0.5 px-1"
+                    onClick={() => {
+                      setCompletePaymentType("فيزا");
+                      setCompletePaidAmount(String(selectedSale.total));
+                    }}
+                  >
+                    <CreditCard size={14} />
+                    <span className="text-[10px]">فيزا</span>
+                  </Button>
+                  <Button
+                    variant={completePaymentType === "محفظة" ? "default" : "outline"}
+                    className="h-9 flex-col gap-0.5 px-1"
+                    onClick={() => {
+                      setCompletePaymentType("محفظة");
+                      setCompletePaidAmount(String(selectedSale.total));
+                    }}
+                  >
+                    <Wallet size={14} />
+                    <span className="text-[10px]">محفظة</span>
+                  </Button>
+                </div>
+              </div>
+              {completePaymentType === "تقسيط ذمة" && (
+                <div className="space-y-2">
+                  <div>
+                    <Label className="text-xs">المبلغ المدفوع</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={selectedSale.total}
+                      value={completePaidAmount}
+                      onChange={(e) => setCompletePaidAmount(clampNonNegative(e.target.value))}
+                      placeholder="المبلغ المدفوع"
+                      className="h-8 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs">تاريخ الاستحقاق</Label>
+                    <Input
+                      type="date"
+                      value={completeDueDate}
+                      onChange={(e) => setCompleteDueDate(e.target.value)}
+                      className="h-8 text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+              <Button
+                className="w-full"
+                onClick={handleCompleteSuspendedSale}
+                disabled={updateSaleMutation.isPending}
+              >
+                {updateSaleMutation.isPending ? "جاري الإتمام..." : "تأكيد إتمام الفاتورة"}
+              </Button>
+            </div>
           )}
         </DialogContent>
       </Dialog>
@@ -3086,6 +3358,36 @@ export default function Sales() {
                 {exchangeMutation.isPending ? "جاري التنفيذ..." : "تأكيد الاستبدال"}
               </Button>
             </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Cancel Suspended Invoice Dialog */}
+      <Dialog open={isCancelDialogOpen} onOpenChange={setIsCancelDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>إلغاء الفاتورة المعلقة</DialogTitle>
+          </DialogHeader>
+          <div className="py-4">
+            <p>سيتم إلغاء الفاتورة وإرجاع جميع المنتجات إلى المستودع الذي خُصمت منه (رئيسي للأدمن، مستودع الموظف للبيع من الموظف).</p>
+            {saleToCancel && (
+              <div className="mt-2 p-3 bg-muted rounded-md text-sm">
+                <p>رقم الفاتورة: {saleToCancel.id}</p>
+                <p>العميل: {saleToCancel.customer.name}</p>
+                <p>الإجمالي: {saleToCancel.total} د.أ</p>
+                <p>عدد الأصناف: {saleToCancel.items.length}</p>
+              </div>
+            )}
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setIsCancelDialogOpen(false)}>تراجع</Button>
+            <Button
+              variant="destructive"
+              onClick={confirmCancelSuspendedSale}
+              disabled={cancelSuspendedMutation.isPending}
+            >
+              {cancelSuspendedMutation.isPending ? "جاري الإلغاء..." : "تأكيد الإلغاء"}
+            </Button>
           </div>
         </DialogContent>
       </Dialog>

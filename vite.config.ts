@@ -50,6 +50,7 @@ export default defineConfig(({ mode }) => ({
         "flasha-logo.svg",
         "flasha-icon.svg",
         "logonew.png",
+        "logorepictnew.png",
         "placeholder.svg",
       ],
       manifest: {

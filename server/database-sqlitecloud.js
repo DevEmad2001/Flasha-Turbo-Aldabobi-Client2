@@ -167,7 +167,9 @@ db.serialize(() => {
     customerName TEXT,
     createdAt TEXT,
     dueDate TEXT,
-    lastPaymentDate TEXT
+    lastPaymentDate TEXT,
+    notes TEXT,
+    customerRequestId TEXT
   )`);
 
   db.run(`CREATE TABLE IF NOT EXISTS sale_items (
@@ -321,7 +323,16 @@ db.serialize(() => {
     notes TEXT,
     date TEXT,
     status TEXT,
-    requestedBy TEXT
+    requestedBy TEXT,
+    employeeId TEXT,
+    employeeName TEXT,
+    images TEXT,
+    linkedSaleId TEXT,
+    preparedAt TEXT,
+    approvedAt TEXT,
+    approvedBy TEXT,
+    rejectionReason TEXT,
+    preparedProducts TEXT
   )`);
 
   db.run(`CREATE TABLE IF NOT EXISTS notifications (
@@ -334,7 +345,8 @@ db.serialize(() => {
     date TEXT,
     isRead INTEGER DEFAULT 0,
     priority TEXT,
-    relatedId TEXT
+    relatedId TEXT,
+    employeeId TEXT
   )`);
 
   db.run(`CREATE TABLE IF NOT EXISTS suppliers (
@@ -416,6 +428,14 @@ const sqliteColumnMigrations = [
   ['sales', 'discount_percentage REAL DEFAULT 0'],
   ['sales', 'discount_amount REAL DEFAULT 0'],
   ['sales', 'final_total REAL DEFAULT 0'],
+  ['sales', 'notes TEXT'],
+  ['sales', 'customerRequestId TEXT'],
+  ['customer_requests', 'linkedSaleId TEXT'],
+  ['customer_requests', 'preparedAt TEXT'],
+  ['customer_requests', 'approvedAt TEXT'],
+  ['customer_requests', 'approvedBy TEXT'],
+  ['customer_requests', 'rejectionReason TEXT'],
+  ['customer_requests', 'preparedProducts TEXT'],
   ['sale_payments', 'payMethod TEXT'],
   ['lost_items', 'status TEXT DEFAULT \'missing\''],
   ['lost_items', 'employeeId TEXT'],
@@ -431,6 +451,7 @@ db.ready = new Promise((resolve) => {
 
 function runSqliteColumnMigrations(migrations, index = 0) {
   if (index >= migrations.length) {
+    runSchemaIndexes();
     if (resolveSchemaReady) resolveSchemaReady();
     return;
   }
@@ -457,6 +478,31 @@ db.serialize(() => {
   runSqliteColumnMigrations(sqliteColumnMigrations);
 });
 
+function runSchemaIndexes() {
+  db.serialize(() => {
+    [
+      'CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(saleId)',
+      'CREATE INDEX IF NOT EXISTS idx_sale_items_sale_product ON sale_items(saleId, productId)',
+      'CREATE INDEX IF NOT EXISTS idx_sale_payments_sale_date ON sale_payments(saleId, date, id)',
+      'CREATE INDEX IF NOT EXISTS idx_sales_employee_created ON sales(employeeId, createdAt)',
+      'CREATE INDEX IF NOT EXISTS idx_sales_created ON sales(createdAt)',
+      'CREATE INDEX IF NOT EXISTS idx_employee_warehouses_employee ON employee_warehouses(employeeId)',
+      'CREATE INDEX IF NOT EXISTS idx_withdrawal_items_withdrawal ON withdrawal_items(withdrawalId)',
+      'CREATE INDEX IF NOT EXISTS idx_transfer_items_transfer ON transfer_items(transferId)',
+      'CREATE INDEX IF NOT EXISTS idx_return_items_return ON return_items(returnId)',
+      'CREATE INDEX IF NOT EXISTS idx_expenses_date_id ON expenses(date, id)',
+      'CREATE INDEX IF NOT EXISTS idx_notifications_employee_date ON notifications(employeeId, date)',
+      'CREATE INDEX IF NOT EXISTS idx_notifications_type_related_employee ON notifications(type, relatedId, employeeId)',
+    ].forEach((sql) => {
+      db.run(sql, [], (err) => {
+        if (err && !/already exists/i.test(String(err.message))) {
+          console.log(`[SQLiteCloud schema] ${sql}:`, err.message);
+        }
+      });
+    });
+  });
+}
+
 // ترقية صلاحيات دور الموظف الافتراضي عند النقص
 db.get("SELECT permissions FROM roles WHERE name = 'employee'", [], (err, row) => {
   if (err || !row) return;
@@ -479,6 +525,12 @@ db.get("SELECT permissions FROM roles WHERE name = 'employee'", [], (err, row) =
     'view_damage_warehouse',
     'manage_damage_warehouse',
     'view_employee_warehouses',
+    'create_sales',
+    'create_suspended_sales',
+    'cancel_suspended_sales',
+    'view_customer_requests',
+    'create_customer_requests',
+    'edit_customer_request_prices',
   ];
   let changed = false;
   required.forEach((p) => {
@@ -490,29 +542,6 @@ db.get("SELECT permissions FROM roles WHERE name = 'employee'", [], (err, row) =
   if (changed) {
     db.run('UPDATE roles SET permissions = ? WHERE name = ?', [JSON.stringify(perms), 'employee']);
   }
-});
-
-db.serialize(() => {
-  [
-    'CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(saleId)',
-    'CREATE INDEX IF NOT EXISTS idx_sale_items_sale_product ON sale_items(saleId, productId)',
-    'CREATE INDEX IF NOT EXISTS idx_sale_payments_sale_date ON sale_payments(saleId, date, id)',
-    'CREATE INDEX IF NOT EXISTS idx_sales_employee_created ON sales(employeeId, createdAt)',
-    'CREATE INDEX IF NOT EXISTS idx_sales_created ON sales(createdAt)',
-    'CREATE INDEX IF NOT EXISTS idx_employee_warehouses_employee ON employee_warehouses(employeeId)',
-    'CREATE INDEX IF NOT EXISTS idx_withdrawal_items_withdrawal ON withdrawal_items(withdrawalId)',
-    'CREATE INDEX IF NOT EXISTS idx_transfer_items_transfer ON transfer_items(transferId)',
-    'CREATE INDEX IF NOT EXISTS idx_return_items_return ON return_items(returnId)',
-    'CREATE INDEX IF NOT EXISTS idx_expenses_date_id ON expenses(date, id)',
-    'CREATE INDEX IF NOT EXISTS idx_notifications_employee_date ON notifications(employeeId, date)',
-    'CREATE INDEX IF NOT EXISTS idx_notifications_type_related_employee ON notifications(type, relatedId, employeeId)',
-  ].forEach((sql) => {
-    db.run(sql, [], (err) => {
-      if (err && !/already exists/i.test(String(err.message))) {
-        console.log(`[SQLiteCloud schema] ${sql}:`, err.message);
-      }
-    });
-  });
 });
 
 // --- One-shot migration: employee_warehouses.productId must be TEXT (no FK to products)

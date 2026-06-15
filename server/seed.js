@@ -63,7 +63,7 @@ function runSeed(app, db, isPostgres, isSqlServer) {
 
     // 3. Roles
     exec('roles', 'INSERT OR IGNORE INTO roles (name, permissions) VALUES (?, ?)', ['admin', '["all"]']);
-    exec('roles', 'INSERT OR IGNORE INTO roles (name, permissions) VALUES (?, ?)', ['employee', '["view_dashboard","view_products","view_sales","view_pos","view_returns","create_returns","view_customers","create_customers","view_external_purchase","create_external_purchase","view_lost_items","create_lost_items","view_damage_warehouse","manage_damage_warehouse","view_employee_warehouses"]']);
+    exec('roles', 'INSERT OR IGNORE INTO roles (name, permissions) VALUES (?, ?)', ['employee', '["view_dashboard","view_products","view_sales","view_pos","create_sales","create_suspended_sales","cancel_suspended_sales","view_returns","create_returns","view_customers","create_customers","view_external_purchase","create_external_purchase","view_lost_items","create_lost_items","view_damage_warehouse","manage_damage_warehouse","view_employee_warehouses","view_customer_requests","create_customer_requests","edit_customer_request_prices"]']);
 
     // 4. Products (30+ items)
     const products = [
@@ -193,6 +193,32 @@ function runSeed(app, db, isPostgres, isSqlServer) {
          employees.find((_, j) => String(j + 1) === eid)?.name || 'موظف',
          cid, customers.find((_, j) => String(j + 1) === cid)?.name || 'عميل',
          saleDate, method === 'أقساط' ? daysAgo(Math.floor(Math.random() * 30) - 30) : null]);
+    });
+
+    // 9b. Suspended invoices (فاتورة معلقة — status=suspended)
+    const suspendedSales = [
+      { total: 180, customerIdx: 0, employeeIdx: 0, productIdx: 0, qty: 1, notes: 'بانتظار اختيار اللون — فاتورة معلقة', days: 1 },
+      { total: 220, customerIdx: 1, employeeIdx: 0, productIdx: 1, qty: 1, notes: 'حجز شاشة — بانتظار الدفع', days: 2 },
+      { total: 55, customerIdx: 2, employeeIdx: 1, productIdx: 3, qty: 1, notes: 'العميل سيعود غداً للدفع', days: 0 },
+      { total: 35, customerIdx: 5, employeeIdx: 1, productIdx: 8, qty: 1, notes: 'حجز شاحن — بانتظار الدفع', days: 1 },
+      { total: 45, customerIdx: 4, employeeIdx: 2, productIdx: 6, qty: 1, notes: 'معلق حتى استلام البطارية', days: 0 },
+    ];
+    const suspendedSaleStartId = saleTotals.length + 1;
+    suspendedSales.forEach((s, i) => {
+      const cid = String(s.customerIdx + 1);
+      const eid = String(s.employeeIdx + 1);
+      const emp = employees[s.employeeIdx];
+      const cust = customers[s.customerIdx];
+      const saleDate = daysAgo(s.days);
+      const mainStock = s.employeeIdx === 0 ? 1 : 0;
+      exec('suspendedSales', `INSERT INTO sales (total, discount, paymentMethod, paidAmount, remainingAmount, status, employeeId, employeeName, customerId, customerName, createdAt, mainStockSale, final_total, notes)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [s.total, 0, 'suspended', 0, s.total, 'suspended', eid, emp?.name || 'موظف', cid, cust?.name || 'عميل',
+          saleDate, mainStock, s.total, s.notes]);
+      const p = products[s.productIdx];
+      exec('suspendedSaleItems', `INSERT INTO sale_items (saleId, productId, productName, quantity, price, cost)
+        VALUES (?, ?, ?, ?, ?, ?)`,
+        [suspendedSaleStartId + i, String(s.productIdx + 1), p.name, s.qty, p.price, p.cost]);
     });
 
     // 10. Sale Items (2-5 items per sale)

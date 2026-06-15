@@ -601,7 +601,7 @@ export default function PosCheckout() {
           </div>
           <div className="flex items-center gap-3">
             <div className="text-end">
-              <p className="text-xs text-muted-foreground">{t("أمين الصندوق", "Cashier")}</p>
+              <p className="text-xs text-muted-foreground">{t("المندوب", "Sales Rep")}</p>
               <p className="text-sm font-semibold text-foreground">{cashierLabel}</p>
             </div>
             <Avatar className="h-10 w-10 border border-border shadow-sm">

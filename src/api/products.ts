@@ -93,6 +93,20 @@ export const updateProduct = async (id: string, product: Partial<Product>): Prom
   return response.json();
 };
 
+export interface ProductStockSummary {
+  productId: string;
+  mainStock: number;
+  employeeStock: number;
+  totalStock: number;
+}
+
+// GET /products/stock-summary
+export const getProductStockSummary = async (): Promise<ProductStockSummary[]> => {
+  const response = await fetch(`${API_BASE_URL}/products/stock-summary`);
+  if (!response.ok) throw new Error('Failed to fetch product stock summary');
+  return response.json();
+};
+
 // DELETE /products/:id
 export const deleteProduct = async (id: string): Promise<void> => {
   const response = await fetch(`${API_BASE_URL}/products/${encodeURIComponent(id)}`, { method: 'DELETE' });

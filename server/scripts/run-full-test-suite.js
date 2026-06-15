@@ -266,34 +266,19 @@ async function testReturnsExchangeFlow() {
 }
 
 async function ensureWarehouseFixture() {
-  const sqlite3 = require('sqlite3').verbose();
-  const dbPath = path.join(ROOT, 'server', 'data', 'flasha-local.sqlite');
-  const ts = Date.now();
-  return new Promise((resolve, reject) => {
-    const db = new sqlite3.Database(dbPath);
-    db.serialize(() => {
-      db.run(
-        `INSERT INTO products (name, category, stock, priceMid, cost) VALUES (?, 'Test', 50, 20, 10)`,
-        [`SuiteFix ${ts}`],
-        function (err) {
-          if (err) return reject(err);
-          const productId = String(this.lastID);
-          const empId = employeeUser ? String(employeeUser.id) : '2';
-          db.run(
-            `INSERT INTO employee_warehouses (employeeId, productId, quantity, cost, priceMid)
-             VALUES (?, ?, 5, 10, 20)
-             ON CONFLICT(employeeId, productId) DO UPDATE SET quantity = quantity + 5`,
-            [empId, productId],
-            (err2) => {
-              db.close();
-              if (err2) reject(err2);
-              else resolve({ empId, productId, beforeQty: 5 });
-            }
-          );
-        }
-      );
-    });
-  });
+  const empId = employeeUser ? String(employeeUser.id) : '2';
+  const wh = await api('GET', '/employee-warehouses', null, adminToken);
+  const emp = (wh.data || []).find((w) => String(w.id || w.employeeId) === empId);
+  const prod = (emp?.products || []).find(
+    (p) => (p.status === 'withdrawn' || !p.status) && (Number(p.quantity) || 0) >= 1
+  );
+  if (!prod) return null;
+  const productId = String(prod.productId || prod.id).replace(/^ext:/, '');
+  const beforeQty = Number(prod.quantity) || 0;
+  const catalog = await api('GET', '/products', null, adminToken);
+  const exists = (catalog.data || []).some((p) => String(p.id) === productId);
+  if (!exists) return null;
+  return { empId, productId, beforeQty };
 }
 
 async function testEmployeeDamageEndpoint() {

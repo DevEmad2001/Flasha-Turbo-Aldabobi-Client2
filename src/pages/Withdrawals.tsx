@@ -39,7 +39,7 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { translations } from "@/lib/translations";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getProducts } from "@/api/products";
+import { getProducts, getProductStockSummary } from "@/api/products";
 import { getEmployees } from "@/api/employees";
 import { getWithdrawals, createWithdrawal, deleteWithdrawal, updateWithdrawal } from "@/api/withdrawals";
 import { toast } from "sonner";
@@ -76,17 +76,30 @@ export default function Withdrawals() {
 
   // Data Fetching
   const { data: apiProducts = [] } = useQuery({ queryKey: ['products'], queryFn: getProducts });
+  const { data: stockSummary = [] } = useQuery({ queryKey: ['productStockSummary'], queryFn: getProductStockSummary });
   const { data: apiEmployees = [] } = useQuery({ queryKey: ['employees'], queryFn: getEmployees });
   const { data: apiWithdrawals = [] } = useQuery({ 
     queryKey: ['withdrawals', canManageWithdrawals ? 'all' : user?.id],
     queryFn: () => getWithdrawals(canManageWithdrawals ? undefined : user?.id || undefined),
   });
 
+  const stockByProductId = useMemo(() => {
+    const map = new Map<string, { total: number; main: number; employee: number }>();
+    for (const s of stockSummary) {
+      map.set(String(s.productId), {
+        total: s.totalStock,
+        main: s.mainStock,
+        employee: s.employeeStock,
+      });
+    }
+    return map;
+  }, [stockSummary]);
+
   // Transform Data
   const products = useMemo(() => apiProducts.map(p => ({
     id: p.id,
     name: p.name,
-    price: (p.minSellPrice ?? p.priceMid ?? 0),
+    price: (p.price ?? p.priceVip ?? 0),
     minSellPrice: p.minSellPrice ?? 0,
     priceVip: p.priceVip || 0,
     priceMid: p.priceMid || 0,
@@ -121,6 +134,7 @@ export default function Withdrawals() {
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['employeeWarehouses'] });
       queryClient.invalidateQueries({ queryKey: ['withdrawnSummary'] });
+      queryClient.invalidateQueries({ queryKey: ['productStockSummary'] });
       toast.success(language === "ar" ? "تم إنشاء السحب بنجاح" : "Withdrawal created successfully");
       setIsAddDialogOpen(false);
       resetForm();
@@ -138,6 +152,7 @@ export default function Withdrawals() {
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['employeeWarehouses'] });
       queryClient.invalidateQueries({ queryKey: ['withdrawnSummary'] });
+      queryClient.invalidateQueries({ queryKey: ['productStockSummary'] });
       toast.success(language === "ar" ? "تم تحديث السحب بنجاح" : "Withdrawal updated successfully");
       setIsAddDialogOpen(false);
       resetForm();
@@ -155,6 +170,7 @@ export default function Withdrawals() {
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['employeeWarehouses'] });
       queryClient.invalidateQueries({ queryKey: ['withdrawnSummary'] });
+      queryClient.invalidateQueries({ queryKey: ['productStockSummary'] });
       toast.success(language === "ar" ? "تم حذف السحب بنجاح" : "Withdrawal deleted successfully");
       setIsDetailsDialogOpen(false);
       setIsDeleteDialogOpen(false);
@@ -237,11 +253,10 @@ export default function Withdrawals() {
   const displayedProducts = useMemo(() => filteredProducts.slice(0, displayCount), [filteredProducts, displayCount]);
   const hasMoreProducts = displayCount < filteredProducts.length;
 
-  // حساب الإجمالي بناءً على سعر الحد الأدنى للبيع للموظف
   const totalWithdrawalPrice = useMemo(() => {
     return newWithdrawal.selectedProducts.reduce((total, sp) => {
       const product = products.find(p => p.id === sp.productId);
-      const price = product?.minSellPrice ?? product?.price ?? 0;
+      const price = product?.price ?? 0;
       return total + price * sp.quantity;
     }, 0);
   }, [newWithdrawal.selectedProducts, products]);
@@ -341,7 +356,7 @@ export default function Withdrawals() {
 
     const withdrawalProducts = newWithdrawal.selectedProducts.map(sp => {
       const product = products.find(p => p.id === sp.productId);
-      const price = product?.minSellPrice ?? product?.price ?? 0;
+      const price = product?.price ?? 0;
       return {
         productId: sp.productId,
         name: product?.name || "",
@@ -576,6 +591,7 @@ export default function Withdrawals() {
                             {displayedProducts.map(product => {
                               const selected = newWithdrawal.selectedProducts.find(sp => sp.productId === product.id);
                               const quantity = selected?.quantity || 0;
+                              const stockInfo = stockByProductId.get(String(product.id));
                               
                               return (
                                 <div 
@@ -598,7 +614,11 @@ export default function Withdrawals() {
                                       <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
                                         <span>{product.price} {t.common.currency[language]}</span>
                                         <span>•</span>
-                                        <span>{language === "ar" ? "المتوفر" : "Stock"}: {product.stock}</span>
+                                        <span>
+                                          {language === "ar"
+                                            ? `المتوفر: ${stockInfo?.total ?? product.stock} (رئيسي: ${stockInfo?.main ?? 0} | موظفين: ${stockInfo?.employee ?? 0})`
+                                            : `Available: ${stockInfo?.total ?? product.stock} (Main: ${stockInfo?.main ?? 0} | Employees: ${stockInfo?.employee ?? 0})`}
+                                        </span>
                                       </div>
                                     </div>
                                   </ProductVersionsPopover>

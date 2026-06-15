@@ -15,3 +15,9 @@ export const loginUser = async (username: string, password: string) => {
   
   return response.json();
 };
+
+export const fetchCurrentUser = async () => {
+  const response = await fetch(`${API_BASE_URL}/me`);
+  if (!response.ok) throw new Error('Failed to fetch session');
+  return response.json() as Promise<{ id: string; name: string; username: string; role: string; permissions: string[] }>;
+};
