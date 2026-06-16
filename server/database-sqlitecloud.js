@@ -436,6 +436,7 @@ const sqliteColumnMigrations = [
   ['customer_requests', 'approvedBy TEXT'],
   ['customer_requests', 'rejectionReason TEXT'],
   ['customer_requests', 'preparedProducts TEXT'],
+  ['customer_requests', 'requestType TEXT'],
   ['sale_payments', 'payMethod TEXT'],
   ['lost_items', 'status TEXT DEFAULT \'missing\''],
   ['lost_items', 'employeeId TEXT'],

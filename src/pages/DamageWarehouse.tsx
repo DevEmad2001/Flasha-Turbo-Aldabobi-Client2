@@ -529,7 +529,7 @@ export default function DamageWarehouse() {
         </DialogContent>
       </Dialog>
 
-      <div className="app-table-card">
+      <div className="hidden md:block app-table-card">
         <Table>
           <TableHeader>
             <TableRow>
@@ -580,6 +580,46 @@ export default function DamageWarehouse() {
             )}
           </TableBody>
         </Table>
+      </div>
+
+      <div className="md:hidden space-y-3">
+        {isLoading ? (
+          <p className="text-center py-8 text-muted-foreground">{isRTL ? "جاري التحميل..." : "Loading..."}</p>
+        ) : filtered.length === 0 ? (
+          <p className="text-center py-8 text-muted-foreground">{isRTL ? "لا توجد سجلات إتلاف" : "No damage records"}</p>
+        ) : (
+          filtered.map((row) => (
+            <div key={row.id} className="rounded-xl border bg-card p-4 space-y-3 shadow-sm">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-semibold truncate">{row.productName || row.productId}</p>
+                  <p className="text-xs text-muted-foreground">#{row.id}</p>
+                </div>
+                <Badge variant="outline" className="shrink-0">{sourceLabel(row, isRTL)}</Badge>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                <div className="rounded-lg bg-muted/40 p-2">
+                  <p className="text-xs text-muted-foreground">{isRTL ? "الكمية" : "Qty"}</p>
+                  <p className="font-semibold">{row.quantity}</p>
+                </div>
+                <div className="rounded-lg bg-muted/40 p-2">
+                  <p className="text-xs text-muted-foreground">{isRTL ? "الإجمالي" : "Total"}</p>
+                  <p className="font-semibold">{row.total}</p>
+                </div>
+                <div className="rounded-lg bg-destructive/5 p-2 col-span-2">
+                  <p className="text-xs text-muted-foreground">{isRTL ? "السبب" : "Reason"}</p>
+                  <p className="font-medium">{row.reason || "—"}</p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between text-xs text-muted-foreground border-t pt-2">
+                <span>{row.createdBy || "—"}</span>
+                <span>
+                  {row.createdAt ? format(new Date(row.createdAt), "yyyy-MM-dd HH:mm") : "—"}
+                </span>
+              </div>
+            </div>
+          ))
+        )}
       </div>
     </PageWrapper>
   );

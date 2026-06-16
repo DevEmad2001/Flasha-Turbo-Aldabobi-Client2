@@ -31,7 +31,7 @@ export const getLostItems = async (): Promise<LostItem[]> => {
   return response.json();
 };
 
-export const createLostItem = async (item: Omit<LostItem, 'id' | 'createdAt'>): Promise<LostItem> => {
+export const createLostItem = async (item: Omit<LostItem, 'id' | 'createdAt'> & { mainStock?: boolean }): Promise<LostItem> => {
   const response = await fetch(`${API_BASE_URL}/lost-items`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

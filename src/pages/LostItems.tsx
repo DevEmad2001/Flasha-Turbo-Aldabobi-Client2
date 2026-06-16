@@ -42,6 +42,7 @@ import {
   SellerAvailableProduct,
 } from "@/api/lostItems";
 import { getEmployees } from "@/api/employees";
+import { getProducts } from "@/api/products";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
@@ -90,10 +91,16 @@ const LostItemsPage = () => {
     enabled: canView,
   });
 
+  const { data: mainProducts = [] } = useQuery({
+    queryKey: ["products", "lost-items-main"],
+    queryFn: getProducts,
+    enabled: canView && canCreate && isAdmin,
+  });
+
   const { data: sellerProducts = [] } = useQuery({
     queryKey: ["seller-available-products", formSellerId],
     queryFn: () => getSellerAvailableProducts(formSellerId),
-    enabled: canView && canCreate && !!formSellerId,
+    enabled: canView && canCreate && !isAdmin && !!formSellerId,
   });
 
   const createMutation = useMutation({
@@ -106,11 +113,13 @@ const LostItemsPage = () => {
       createdBy: string;
       employeeId: string;
       employeeName: string;
+      mainStock?: boolean;
     }) => createLostItem(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["lost-items"] });
       queryClient.invalidateQueries({ queryKey: ["seller-available-products"] });
       queryClient.invalidateQueries({ queryKey: ["employeeWarehouses"] });
+      queryClient.invalidateQueries({ queryKey: ["products"] });
       toast({
         title: t("تم", "Success"),
         description: t("تم خصم الكمية من مستودع البائع وتسجيل المفقود", "Quantity deducted from seller warehouse and lost item recorded"),
@@ -225,15 +234,23 @@ const LostItemsPage = () => {
     return pickEmployeeDisplayName(emp?.name, user.name, user.username);
   }, [employees, user]);
 
-  const productSelectOptions = useMemo(
-    () =>
-      sellerProducts.map((p: SellerAvailableProduct) => ({
-        value: String(p.id),
-        label: p.isExternal ? `${p.name || String(p.id)} (${t("خارجي", "External")})` : p.name || String(p.id),
-        hint: `${t("متوفر", "avail")}: ${p.availableStock}`,
-      })),
-    [sellerProducts, t]
-  );
+  const productSelectOptions = useMemo(() => {
+    if (isAdmin) {
+      return mainProducts
+        .filter((p) => (Number(p.stock) || 0) > 0)
+        .map((p) => ({
+          value: String(p.id),
+          label: p.name || String(p.id),
+          hint: `${t("متوفر", "avail")}: ${Number(p.stock) || 0}`,
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label, "ar"));
+    }
+    return sellerProducts.map((p: SellerAvailableProduct) => ({
+      value: String(p.id),
+      label: p.isExternal ? `${p.name || String(p.id)} (${t("خارجي", "External")})` : p.name || String(p.id),
+      hint: `${t("متوفر", "avail")}: ${p.availableStock}`,
+    }));
+  }, [isAdmin, mainProducts, sellerProducts, t]);
 
   const handleSellerChange = (value: string) => {
     setFormSellerId(value);
@@ -247,6 +264,22 @@ const LostItemsPage = () => {
 
   const handleProductChange = (value: string) => {
     setFormProductId(value);
+    if (isAdmin) {
+      const prod = mainProducts.find((p) => String(p.id) === value);
+      if (prod) {
+        setFormProductName(prod.name || value);
+        setFormCostPrice(Number(prod.cost) || 0);
+        setFormSalePrice(Number(prod.price) || 0);
+        setFormMaxQty(Number(prod.stock) || 0);
+        setFormQuantity(Math.min(formQuantity, Number(prod.stock) || 1));
+      } else {
+        setFormProductName(value);
+        setFormCostPrice(0);
+        setFormSalePrice(0);
+        setFormMaxQty(0);
+      }
+      return;
+    }
     const prod = sellerProducts.find((p: SellerAvailableProduct) => String(p.id) === value);
     if (prod) {
       setFormProductName(prod.name || value);
@@ -264,16 +297,19 @@ const LostItemsPage = () => {
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formSellerId.trim() || !formProductId.trim() || !formProductName.trim()) return;
+    if (!formProductId.trim() || !formProductName.trim()) return;
+    if (!isAdmin && !formSellerId.trim()) return;
     if (formQuantity <= 0 || (formMaxQty > 0 && formQuantity > formMaxQty)) {
       toast({
         variant: "destructive",
         title: t("خطأ", "Error"),
-        description: t("الكمية أكبر من المتوفر في مستودع البائع", "Quantity exceeds seller warehouse stock"),
+        description: isAdmin
+          ? t("الكمية أكبر من المتوفر في المخزون الرئيسي", "Quantity exceeds main stock")
+          : t("الكمية أكبر من المتوفر في مستودع البائع", "Quantity exceeds seller warehouse stock"),
       });
       return;
     }
-    const sellerId = isAdmin ? formSellerId : String(user?.id || formSellerId);
+    const sellerId = isAdmin ? String(user?.id || "") : String(user?.id || formSellerId);
     const seller = employees.find((emp) => String(emp.id) === sellerId);
     createMutation.mutate({
       productId: formProductId,
@@ -283,7 +319,10 @@ const LostItemsPage = () => {
       notes: formNotes,
       createdBy: user?.name || user?.username || "",
       employeeId: sellerId,
-      employeeName: seller?.name || lockedSellerName || user?.name || "",
+      employeeName: isAdmin
+        ? t("المخزون الرئيسي", "Main stock")
+        : seller?.name || lockedSellerName || user?.name || "",
+      mainStock: isAdmin,
     });
   };
 
@@ -517,22 +556,9 @@ const LostItemsPage = () => {
             </DialogHeader>
             <form onSubmit={handleCreate}>
               <div className="grid gap-4 py-4">
+                {!isAdmin && (
                 <div className="grid gap-2">
                   <Label htmlFor="add-seller">{t("البائع", "Seller")}</Label>
-                  {isAdmin ? (
-                    <Select value={formSellerId} onValueChange={handleSellerChange} required>
-                      <SelectTrigger id="add-seller" dir={isRTL ? "rtl" : "ltr"}>
-                        <SelectValue placeholder={t("اختر البائع...", "Select seller...")} />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {employees.map((emp) => (
-                          <SelectItem key={emp.id} value={String(emp.id)}>
-                            {emp.name} ({emp.role})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  ) : (
                     <Input
                       id="add-seller"
                       value={lockedSellerName}
@@ -541,17 +567,26 @@ const LostItemsPage = () => {
                       className="bg-muted"
                       dir="auto"
                     />
-                  )}
                 </div>
+                )}
+                {isAdmin && (
+                  <div className="rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+                    {t("الخصم من المخزون الرئيسي", "Deducted from main warehouse stock")}
+                  </div>
+                )}
                 <div className="grid gap-2">
-                  <Label htmlFor="add-product">{t("المنتج من مستودع البائع", "Product from seller warehouse")}</Label>
+                  <Label htmlFor="add-product">
+                    {isAdmin
+                      ? t("المنتج من المخزون الرئيسي", "Product from main stock")
+                      : t("المنتج من مستودع البائع", "Product from seller warehouse")}
+                  </Label>
                   <SearchableSelect
                     dir={isRTL ? "rtl" : "ltr"}
                     value={formProductId}
                     onValueChange={handleProductChange}
-                    disabled={!formSellerId}
+                    disabled={!isAdmin && !formSellerId}
                     placeholder={
-                      formSellerId
+                      isAdmin || formSellerId
                         ? t("اختر منتج...", "Select product...")
                         : t("اختر البائع أولاً", "Select seller first")
                     }
@@ -592,7 +627,12 @@ const LostItemsPage = () => {
                     required
                   />
                   {formMaxQty > 0 && (
-                    <p className="text-xs text-muted-foreground">{t("المتوفر في مستودع البائع", "Available in seller warehouse")}: {formMaxQty}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {isAdmin
+                        ? t("المتوفر في المخزون الرئيسي", "Available in main stock")
+                        : t("المتوفر في مستودع البائع", "Available in seller warehouse")}
+                      : {formMaxQty}
+                    </p>
                   )}
                 </div>
                 <div className="grid gap-2">
@@ -658,7 +698,8 @@ const LostItemsPage = () => {
         </div>
       </div>
 
-      <div className="border rounded-lg overflow-hidden">
+      {/* Desktop table */}
+      <div className="hidden md:block border rounded-lg overflow-hidden">
         <Table>
           <TableHeader>
             <TableRow>
@@ -776,6 +817,91 @@ const LostItemsPage = () => {
             )}
           </TableBody>
         </Table>
+      </div>
+
+      {/* Mobile cards */}
+      <div className="md:hidden space-y-3">
+        {isLoading ? (
+          <p className="text-center py-8 text-muted-foreground">{t("جاري التحميل...", "Loading...")}</p>
+        ) : filteredItems.length === 0 ? (
+          <p className="text-center py-8 text-muted-foreground">
+            {searchTerm ? t("لا توجد نتائج للبحث", "No search results") : t("لا توجد عناصر مفقودة", "No lost items found")}
+          </p>
+        ) : (
+          filteredItems.map((item) => (
+            <div key={item.id} className="rounded-xl border bg-card p-4 space-y-3 shadow-sm">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold truncate">{item.productName}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {item.employeeName ||
+                      employees.find((e) => String(e.id) === String(item.employeeId))?.name ||
+                      (String(item.employeeId) === String(user?.id) ? lockedSellerName : "") ||
+                      "-"}
+                  </p>
+                </div>
+                <Select
+                  value={item.status || "missing"}
+                  onValueChange={(v) => handleStatusChange(item, v)}
+                  disabled={statusMutation.isPending || !canEdit}
+                >
+                  <SelectTrigger className="w-[110px] h-8 text-xs shrink-0">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="missing">{t("مفقود", "Missing")}</SelectItem>
+                    <SelectItem value="found">{t("وجدته", "Found")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                <div className="rounded-lg bg-muted/40 p-2">
+                  <p className="text-xs text-muted-foreground">{t("الكمية", "Qty")}</p>
+                  <p className="font-semibold">{item.quantity}</p>
+                </div>
+                <div className="rounded-lg bg-muted/40 p-2">
+                  <p className="text-xs text-muted-foreground">{t("تاريخ الفقدان", "Date")}</p>
+                  <p className="font-semibold text-xs">
+                    {item.dateLost ? new Date(item.dateLost).toLocaleDateString() : "-"}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-destructive/5 p-2">
+                  <p className="text-xs text-muted-foreground">{t("التكلفة", "Cost")}</p>
+                  <p className="font-semibold text-destructive">
+                    {item.costPrice != null ? `${(item.costPrice * item.quantity).toFixed(2)}` : "-"}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-primary/5 p-2">
+                  <p className="text-xs text-muted-foreground">{t("البيع", "Sale")}</p>
+                  <p className="font-semibold text-primary">
+                    {item.salePrice != null ? `${(item.salePrice * item.quantity).toFixed(2)}` : "-"}
+                  </p>
+                </div>
+              </div>
+              {item.notes && (
+                <p className="text-sm text-muted-foreground border-t pt-2">{item.notes}</p>
+              )}
+              <div className="flex items-center gap-2 border-t pt-2">
+                {canEdit && (
+                  <Button variant="outline" size="sm" className="flex-1 gap-1" onClick={() => openEdit(item)}>
+                    <Pencil className="h-4 w-4" />
+                    {t("تعديل", "Edit")}
+                  </Button>
+                )}
+                {canDelete && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-destructive hover:text-destructive"
+                    onClick={() => confirmDelete(item)}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                )}
+              </div>
+            </div>
+          ))
+        )}
       </div>
 
       <Dialog open={statusConfirmOpen} onOpenChange={setStatusConfirmOpen}>

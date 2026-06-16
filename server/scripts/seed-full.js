@@ -10,12 +10,29 @@ require('../postgres-env');
 const ROOT = path.resolve(__dirname, '..', '..');
 const SERVER_DIR = path.join(ROOT, 'server');
 const BASE = process.argv[2] || 'http://localhost:3001';
-const conn = process.env.SQLITECLOUD_CONNECTION_STRING || '';
+const { useSqlServerEnv } = require('../db-mode');
+const conn =
+  process.env.SQLITECLOUD_CONNECTION_STRING ||
+  (useSqlServerEnv() ? process.env.DATABASE_URL : '') ||
+  '';
 
 function runNode(script, args = [], env = {}) {
+  const seedEnv = {
+    ...process.env,
+    ...env,
+    SEED_FRESH: '1',
+  };
+  if (process.env.SQLITECLOUD_CONNECTION_STRING) {
+    seedEnv.SQLITECLOUD_CONNECTION_STRING = process.env.SQLITECLOUD_CONNECTION_STRING;
+  }
+  if (useSqlServerEnv() && process.env.DATABASE_URL) {
+    seedEnv.DB_DIALECT = process.env.DB_DIALECT || 'sqlserver';
+    seedEnv.DATABASE_URL = process.env.DATABASE_URL;
+    delete seedEnv.SQLITECLOUD_CONNECTION_STRING;
+  }
   const r = spawnSync(process.execPath, [script, ...args], {
     cwd: ROOT,
-    env: { ...process.env, ...env, SQLITECLOUD_CONNECTION_STRING: conn, SEED_FRESH: '1' },
+    env: seedEnv,
     encoding: 'utf8',
     stdio: 'inherit',
   });
@@ -44,9 +61,17 @@ async function waitForApi(maxMs = 90000) {
 }
 
 function startServer() {
+  const serverEnv = { ...process.env, PORT: '3001' };
+  if (useSqlServerEnv() && process.env.DATABASE_URL) {
+    serverEnv.DB_DIALECT = process.env.DB_DIALECT || 'sqlserver';
+    serverEnv.DATABASE_URL = process.env.DATABASE_URL;
+    delete serverEnv.SQLITECLOUD_CONNECTION_STRING;
+  } else if (conn) {
+    serverEnv.SQLITECLOUD_CONNECTION_STRING = conn;
+  }
   return spawn(process.execPath, ['server.js'], {
     cwd: SERVER_DIR,
-    env: { ...process.env, SQLITECLOUD_CONNECTION_STRING: conn, PORT: '3001' },
+    env: serverEnv,
     stdio: 'ignore',
     detached: true,
   });
@@ -58,7 +83,7 @@ function startServer() {
   console.log('══════════════════════════════════════════════════\n');
 
   if (!conn) {
-    console.error('✗ Set SQLITECLOUD_CONNECTION_STRING in .env or environment');
+    console.error('✗ Set DATABASE_URL (SQL Server) or SQLITECLOUD_CONNECTION_STRING in .env');
     process.exit(1);
   }
 

@@ -82,6 +82,9 @@ async function waitForApi(maxMs = 60000) {
   const khaled = await login('khaled', 'khaled');
   if (!admin || !sara || !khaled) fail('login failed', 'ahmed/sara/khaled must exist after run-seed --fresh');
 
+  const SARA_ID = String(sara.id);
+  const KHALED_ID = String(khaled.id);
+
   const prodRes = await api('GET', '/products', null, admin.token);
   if (!prodRes.ok) fail('GET /products', JSON.stringify(prodRes.data));
   const products = prodRes.data || [];
@@ -127,8 +130,8 @@ async function waitForApi(maxMs = 60000) {
     if (!w.ok) fail(`withdrawal for ${emp.username}`, JSON.stringify(w.data));
   }
 
-  const wh0 = await api('GET', '/employee-warehouses?employeeId=2', null, admin.token);
-  const tabQty = whQty(wh0.data, '2', pTablet.id);
+  const wh0 = await api('GET', `/employee-warehouses?employeeId=${SARA_ID}`, null, admin.token);
+  const tabQty = whQty(wh0.data, SARA_ID, pTablet.id);
   if (tabQty !== 5) fail('sara tablet stock after withdrawal', `expected 5 got ${tabQty}`);
 
   // ── 2. Employee cash sale (from warehouse) ─────────────────────────────
@@ -229,7 +232,7 @@ async function waitForApi(maxMs = 60000) {
 
   // ── 5. Suspended — employee pending ────────────────────────────────────
   log('فاتورة معلقة — سارة (مستودع موظف) — باقية للاختبار');
-  const whBeforeSusp = whQty((await api('GET', '/employee-warehouses?employeeId=2', null, admin.token)).data, '2', pTablet.id);
+  const whBeforeSusp = whQty((await api('GET', `/employee-warehouses?employeeId=${SARA_ID}`, null, admin.token)).data, SARA_ID, pTablet.id);
   const suspEmp = await api(
     'POST',
     '/sales',
@@ -257,7 +260,7 @@ async function waitForApi(maxMs = 60000) {
     sara.token
   );
   if (!suspEmp.ok) fail('employee suspended sale', JSON.stringify(suspEmp.data));
-  const whMid = whQty((await api('GET', '/employee-warehouses?employeeId=2', null, admin.token)).data, '2', pTablet.id);
+  const whMid = whQty((await api('GET', `/employee-warehouses?employeeId=${SARA_ID}`, null, admin.token)).data, SARA_ID, pTablet.id);
   if (whMid !== whBeforeSusp - 1) fail('employee warehouse after suspended', `before ${whBeforeSusp} after ${whMid}`);
 
   // ── 6. Suspended → cancelled (employee) — demo for «فواتير ملغاة» ─────
@@ -289,12 +292,12 @@ async function waitForApi(maxMs = 60000) {
     sara.token
   );
   if (!suspCancel.ok) fail('suspended for cancel', JSON.stringify(suspCancel.data));
-  const cableBefore = whQty((await api('GET', '/employee-warehouses?employeeId=2', null, admin.token)).data, '2', pCable.id);
+  const cableBefore = whQty((await api('GET', `/employee-warehouses?employeeId=${SARA_ID}`, null, admin.token)).data, SARA_ID, pCable.id);
   const cancelled = await api('POST', `/sales/${suspCancel.data.id}/cancel-suspended`, null, sara.token);
   if (!cancelled.ok || cancelled.data?.status !== 'cancelled') {
     fail('cancel suspended', JSON.stringify(cancelled.data));
   }
-  const cableAfter = whQty((await api('GET', '/employee-warehouses?employeeId=2', null, admin.token)).data, '2', pCable.id);
+  const cableAfter = whQty((await api('GET', `/employee-warehouses?employeeId=${SARA_ID}`, null, admin.token)).data, SARA_ID, pCable.id);
   if (cableAfter !== cableBefore + 3) {
     fail('restore after cancel', `before ${cableBefore} after ${cableAfter} (expected +3)`);
   }
@@ -540,7 +543,7 @@ async function waitForApi(maxMs = 60000) {
       invoiceNumber: 'EXT-DONE-001',
       date: new Date().toISOString().slice(0, 10),
       notes: 'مكتمل — في مستودع سارة',
-      status: 'مكتمل',
+      status: 'معلق',
       priceMin: 40,
       priceVip: 60,
       priceMid: 50,
@@ -550,9 +553,17 @@ async function waitForApi(maxMs = 60000) {
   );
   if (!extComplete.ok) fail('external purchase completed', JSON.stringify(extComplete.data));
 
+  const extApproved = await api(
+    'PUT',
+    `/external-purchases/${extComplete.data.id}`,
+    { status: 'مكتمل' },
+    admin.token
+  );
+  if (!extApproved.ok) fail('approve external purchase', JSON.stringify(extApproved.data));
+
   const extInWh = whExternalQty(
-    (await api('GET', '/employee-warehouses?employeeId=2', null, admin.token)).data,
-    '2',
+    (await api('GET', `/employee-warehouses?employeeId=${SARA_ID}`, null, admin.token)).data,
+    SARA_ID,
     extComplete.data.id
   );
   if (extInWh !== 4) fail('external stock in sara warehouse', `expected 4 got ${extInWh}`);
@@ -607,8 +618,8 @@ async function waitForApi(maxMs = 60000) {
   );
   if (!extSale.ok) fail('external product sale', JSON.stringify(extSale.data));
   const extAfterSale = whExternalQty(
-    (await api('GET', '/employee-warehouses?employeeId=2', null, admin.token)).data,
-    '2',
+    (await api('GET', `/employee-warehouses?employeeId=${SARA_ID}`, null, admin.token)).data,
+    SARA_ID,
     extComplete.data.id
   );
   if (extAfterSale !== 3) fail('external qty after sale', `expected 3 got ${extAfterSale}`);
@@ -841,7 +852,7 @@ async function waitForApi(maxMs = 60000) {
   console.log(`  فواتير مكتملة:     ${completed}`);
   console.log(`  فواتير معلقة:      ${suspended} (مدير + سارة — للاختبار)`);
   console.log(`  فواتير ملغاة:      ${cancelledCount}`);
-  console.log(`  سارة — تابلت A8:   مسحوب ≈ ${whQty((await api('GET', '/employee-warehouses?employeeId=2', null, admin.token)).data, '2', pTablet.id)} (بعد معلقة واحدة)`);
+  console.log(`  سارة — تابلت A8:   مسحوب ≈ ${whQty((await api('GET', `/employee-warehouses?employeeId=${SARA_ID}`, null, admin.token)).data, SARA_ID, pTablet.id)} (بعد معلقة واحدة)`);
   console.log('─────────────────────────────────────────');
   console.log('  جداول إضافية:');
   console.log(`  مشتريات خارجية:    ${(extAll.data || []).length} (معلق/قيد/مكتمل/ملغي)`);

@@ -784,6 +784,7 @@ const ready = (async () => {
   await ensureColumn('customer_requests', 'approvedBy', 'approvedBy NVARCHAR(255)');
   await ensureColumn('customer_requests', 'rejectionReason', 'rejectionReason NVARCHAR(MAX)');
   await ensureColumn('customer_requests', 'preparedProducts', 'preparedProducts NVARCHAR(MAX)');
+  await ensureColumn('customer_requests', 'requestType', 'requestType NVARCHAR(50)');
   await ensureColumn('customers', 'totalPurchases', 'totalPurchases FLOAT DEFAULT 0');
   await ensureColumn('customers', 'lastPurchaseDate', 'lastPurchaseDate NVARCHAR(50)');
   await ensureColumn('customers', 'shopName', 'shopName NVARCHAR(255)');

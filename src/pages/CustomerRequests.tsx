@@ -26,7 +26,6 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -44,8 +43,10 @@ import {
   PreparedProductLine,
 } from "@/api/customerRequests";
 import { getProducts } from "@/api/products";
+import { getCustomers } from "@/api/customers";
 import { getEmployeeWarehouses } from "@/api/employeeWarehouses";
 import { getSellerAvailableProducts } from "@/api/lostItems";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useToast } from "@/components/ui/use-toast";
 import { MAX_IMAGE_UPLOAD_MB } from "@/api/uploadErrors";
 
@@ -65,9 +66,21 @@ const STATUS_COLORS: Record<string, string> = {
   معلق: "bg-warning/10 text-warning border-warning/20",
   "قيد التوفير": "bg-primary/10 text-primary border-primary/20",
   متوفر: "bg-success/10 text-success border-success/20",
+  "تم التوفير": "bg-success/10 text-success border-success/20",
+  "لم يتم التوفير": "bg-muted text-muted-foreground border-border",
   ملغي: "bg-destructive/10 text-destructive border-destructive/20",
   "بانتظار الموافقة": "bg-orange-500/10 text-orange-600 border-orange-500/20",
   مكتمل: "bg-success/10 text-success border-success/20",
+};
+
+type RequestTypeChoice = "warehouse" | "product_request";
+
+type WarehouseLineDraft = {
+  lineKey: string;
+  productId: string;
+  productName: string;
+  quantity: number;
+  availableStock: number;
 };
 
 function countMatchingProducts(
@@ -158,8 +171,13 @@ export default function CustomerRequests() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [searchQuery, setSearchQuery] = useState("");
+  const [isTypeChoiceOpen, setIsTypeChoiceOpen] = useState(false);
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+  const [requestType, setRequestType] = useState<RequestTypeChoice | null>(null);
   const [editingRequest, setEditingRequest] = useState<CustomerRequest | null>(null);
+  const [selectedCustomerId, setSelectedCustomerId] = useState("");
+  const [warehouseProductSearch, setWarehouseProductSearch] = useState("");
+  const [warehouseLines, setWarehouseLines] = useState<WarehouseLineDraft[]>([]);
 
   const [newRequest, setNewRequest] = useState({
     customerName: "",
@@ -198,6 +216,11 @@ export default function CustomerRequests() {
     queryFn: getProducts,
   });
 
+  const { data: customers = [] } = useQuery({
+    queryKey: ["customers"],
+    queryFn: getCustomers,
+  });
+
   const { data: sellerProducts = [] } = useQuery({
     queryKey: ["seller-available-products", "customer-requests", effectiveEmployeeId],
     queryFn: () => getSellerAvailableProducts(effectiveEmployeeId),
@@ -211,10 +234,57 @@ export default function CustomerRequests() {
   });
 
   const { data: mySellerProducts = [] } = useQuery({
-    queryKey: ["seller-available-products", "customer-requests-hint", user?.id],
+    queryKey: ["seller-available-products", "customer-requests-create", user?.id],
     queryFn: () => getSellerAvailableProducts(String(user!.id)),
     enabled: !!user?.id,
   });
+
+  const myWarehouseProducts = useMemo(() => {
+    return mySellerProducts
+      .filter((sp) => (sp.availableStock ?? 0) > 0)
+      .map((sp) => {
+        const catalog = products.find((p) => String(p.id) === String(sp.id));
+        return {
+          id: String(sp.id),
+          name: sp.name || catalog?.name || sp.id,
+          availableStock: sp.availableStock ?? 0,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+  }, [mySellerProducts, products]);
+
+  const filteredWarehouseProducts = useMemo(() => {
+    const q = warehouseProductSearch.trim().toLowerCase();
+    if (!q) return myWarehouseProducts.slice(0, 50);
+    return myWarehouseProducts
+      .filter((p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q))
+      .slice(0, 50);
+  }, [myWarehouseProducts, warehouseProductSearch]);
+
+  const customerOptions = useMemo(
+    () =>
+      customers.map((c) => ({
+        value: String(c.id),
+        label: c.shopName ? `${c.name} (${c.shopName})` : c.name,
+        hint: c.phone || undefined,
+      })),
+    [customers]
+  );
+
+  const resetCreateForm = () => {
+    setSelectedCustomerId("");
+    setWarehouseProductSearch("");
+    setWarehouseLines([]);
+    setNewRequest({
+      customerName: "",
+      customerPhone: "",
+      productDescription: "",
+      quantity: "",
+      notes: "",
+    });
+    setImageFiles([]);
+    setRequestType(null);
+  };
 
   const stockPickerProducts = useMemo(() => {
     return sellerProducts
@@ -250,14 +320,8 @@ export default function CustomerRequests() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["customerRequests"] });
       setIsAddDialogOpen(false);
-      setNewRequest({
-        customerName: "",
-        customerPhone: "",
-        productDescription: "",
-        quantity: "",
-        notes: "",
-      });
-      setImageFiles([]);
+      setIsTypeChoiceOpen(false);
+      resetCreateForm();
       toast({
         title: t("تمت الإضافة", "Added Successfully"),
         description: t("تم إضافة الطلب بنجاح", "Request added successfully"),
@@ -443,14 +507,121 @@ export default function CustomerRequests() {
     setImageFiles(nextFiles);
   };
 
+  const handleCustomerSelect = (customerId: string) => {
+    setSelectedCustomerId(customerId);
+    const customer = customers.find((c) => String(c.id) === customerId);
+    if (customer) {
+      setNewRequest((prev) => ({
+        ...prev,
+        customerName: customer.name,
+        customerPhone: customer.phone || "",
+      }));
+    }
+  };
+
+  const addWarehouseProduct = (product: (typeof myWarehouseProducts)[0]) => {
+    setWarehouseLines((prev) => {
+      const existing = prev.find((l) => l.productId === product.id);
+      if (existing) {
+        if (existing.quantity >= product.availableStock) {
+          toast({
+            title: t("الحد الأقصى", "Maximum"),
+            description: t(`المتاح: ${product.availableStock}`, `Available: ${product.availableStock}`),
+            variant: "destructive",
+          });
+          return prev;
+        }
+        return prev.map((l) =>
+          l.productId === product.id ? { ...l, quantity: l.quantity + 1 } : l
+        );
+      }
+      return [
+        ...prev,
+        {
+          lineKey: newLineKey(),
+          productId: product.id,
+          productName: product.name,
+          quantity: 1,
+          availableStock: product.availableStock,
+        },
+      ];
+    });
+  };
+
+  const updateWarehouseLineQty = (lineKey: string, quantity: number) => {
+    setWarehouseLines((prev) =>
+      prev.map((l) => {
+        if (l.lineKey !== lineKey) return l;
+        const qty = Math.max(1, Math.min(quantity, l.availableStock));
+        return { ...l, quantity: qty };
+      })
+    );
+  };
+
+  const removeWarehouseLine = (lineKey: string) => {
+    setWarehouseLines((prev) => prev.filter((l) => l.lineKey !== lineKey));
+  };
+
   const handleAddRequest = async () => {
     if (createMutation.isPending) return;
+    if (!selectedCustomerId || !newRequest.customerName.trim()) {
+      toast({
+        title: t("خطأ", "Error"),
+        description: t("يرجى اختيار العميل", "Please select a customer"),
+        variant: "destructive",
+      });
+      return;
+    }
     let imageUrls: string[] | undefined = undefined;
     if (imageFiles.length > 0) {
       const urls = await Promise.all(imageFiles.map(fileToDataUrl));
       if (urls.length > 0) imageUrls = urls;
     }
+
+    if (requestType === "warehouse") {
+      if (warehouseLines.length === 0) {
+        toast({
+          title: t("خطأ", "Error"),
+          description: t("يجب اختيار منتج واحد على الأقل", "Select at least one product"),
+          variant: "destructive",
+        });
+        return;
+      }
+      const description = warehouseLines
+        .map((l) => `${l.productName} × ${l.quantity}`)
+        .join("، ");
+      const totalQty = warehouseLines.reduce((sum, l) => sum + l.quantity, 0);
+      createMutation.mutate({
+        customerName: newRequest.customerName,
+        customerPhone: newRequest.customerPhone,
+        productDescription: t(`من مستودع: ${description}`, `From warehouse: ${description}`),
+        quantity: totalQty,
+        notes: newRequest.notes || undefined,
+        imageUrls,
+        date: new Date().toLocaleString("ar-JO"),
+        status: "معلق",
+        requestedBy: user?.name || "Unknown",
+        requestType: "warehouse",
+        preparedProducts: warehouseLines.map((l) => ({
+          productId: l.productId,
+          productName: l.productName,
+          quantity: l.quantity,
+          price: 0,
+          cost: 0,
+        })),
+      });
+      return;
+    }
+
     const qty = Math.max(1, parseInt(newRequest.quantity) || 1);
+    if (!newRequest.productDescription.trim()) {
+      toast({
+        title: t("خطأ", "Error"),
+        description: t("وصف المنتج مطلوب", "Product description is required"),
+        variant: "destructive",
+      });
+      return;
+    }
     createMutation.mutate({
       customerName: newRequest.customerName,
       customerPhone: newRequest.customerPhone,
@@ -461,6 +632,7 @@ export default function CustomerRequests() {
       date: new Date().toLocaleString("ar-JO"),
       status: "معلق",
       requestedBy: user?.name || "Unknown",
+      requestType: "product_request",
     });
   };
 
@@ -496,21 +668,22 @@ export default function CustomerRequests() {
   };
 
   const handleStatusChange = (id: string, newStatus: CustomerRequest["status"]) => {
-    // Cancelling a request requires a reason (mandatory + visible to employees, requirement #13).
+    if (newStatus === "تم التوفير" || newStatus === "لم يتم التوفير") {
+      updateMutation.mutate({ id, data: { status: newStatus } });
+      return;
+    }
     if (newStatus === "ملغي") {
       const reason = window.prompt(
-        t("سبب الإلغاء/الرفض (إلزامي)", "Cancellation/rejection reason (required)") || ""
+        t("سبب الإلغاء (اختياري)", "Cancellation reason (optional)") || ""
       );
-      if (reason == null) return; // user dismissed
-      if (!reason.trim()) {
-        toast({
-          title: t("سبب مطلوب", "Reason required"),
-          description: t("يجب إدخال سبب الإلغاء", "A cancellation reason is required"),
-          variant: "destructive",
-        });
-        return;
-      }
-      updateMutation.mutate({ id, data: { status: newStatus, rejectionReason: reason.trim() } });
+      if (reason == null) return;
+      updateMutation.mutate({
+        id,
+        data: {
+          status: newStatus,
+          rejectionReason: reason.trim() || t("—", "—"),
+        },
+      });
       return;
     }
     updateMutation.mutate({ id, data: { status: newStatus } });
@@ -712,6 +885,10 @@ export default function CustomerRequests() {
         return t("بانتظار الموافقة", "Awaiting Approval");
       case "مكتمل":
         return t("مكتمل", "Completed");
+      case "تم التوفير":
+        return t("تم التوفير", "Provided");
+      case "لم يتم التوفير":
+        return t("لم يتم التوفير", "Not provided");
       default:
         return status;
     }
@@ -866,103 +1043,215 @@ export default function CustomerRequests() {
           </div>
         </div>
 
+        {canCreateRequests && (
+          <Button className="gap-2" onClick={() => setIsTypeChoiceOpen(true)}>
+            <Plus size={20} />
+            {t("طلب جديد", "New Request")}
+          </Button>
+        )}
+
+        {/* Step 1: choose request type */}
+        <Dialog open={isTypeChoiceOpen} onOpenChange={setIsTypeChoiceOpen}>
+          <DialogContent className="max-w-sm">
+            <DialogHeader>
+              <DialogTitle>{t("طلب جديد", "New Request")}</DialogTitle>
+            </DialogHeader>
+            <div className="grid gap-3 mt-2">
+              <Button
+                variant="outline"
+                className="h-auto py-4 flex flex-col items-start gap-1 text-start"
+                onClick={() => {
+                  resetCreateForm();
+                  setRequestType("warehouse");
+                  setIsTypeChoiceOpen(false);
+                  setIsAddDialogOpen(true);
+                }}
+              >
+                <span className="font-semibold flex items-center gap-2">
+                  <Package size={18} />
+                  {t("من مستودعك", "From your warehouse")}
+                </span>
+                <span className="text-xs text-muted-foreground font-normal">
+                  {t("اختيار عميل ومنتجات من مخزونك", "Select customer and products from your stock")}
+                </span>
+              </Button>
+              <Button
+                variant="outline"
+                className="h-auto py-4 flex flex-col items-start gap-1 text-start"
+                onClick={() => {
+                  resetCreateForm();
+                  setRequestType("product_request");
+                  setIsTypeChoiceOpen(false);
+                  setIsAddDialogOpen(true);
+                }}
+              >
+                <span className="font-semibold flex items-center gap-2">
+                  <FileText size={18} />
+                  {t("طلب تقديم لمنتج", "Product request submission")}
+                </span>
+                <span className="text-xs text-muted-foreground font-normal">
+                  {t("طلب منتج بوصف وكمية — دفتر ملاحظات", "Request a product by description — notes book")}
+                </span>
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        {/* Step 2: create form */}
         <Dialog
           open={isAddDialogOpen}
           onOpenChange={(open) => {
             setIsAddDialogOpen(open);
             if (!open) {
               setEditingRequest(null);
-              setNewRequest({
-                customerName: "",
-                customerPhone: "",
-                productDescription: "",
-                quantity: "",
-                notes: "",
-              });
-              setImageFiles([]);
+              resetCreateForm();
             }
           }}
         >
-          {canCreateRequests && (
-            <DialogTrigger asChild>
-              <Button className="gap-2">
-                <Plus size={20} />
-                {t("طلب جديد", "New Request")}
-              </Button>
-            </DialogTrigger>
-          )}
-          <DialogContent className="max-w-md">
+          <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>
                 {editingRequest
                   ? t("تعديل طلب", "Edit Request")
-                  : t("تقديم طلب توفير منتج", "Submit Product Request")}
+                  : requestType === "warehouse"
+                    ? t("طلب من مستودعك", "Order from your warehouse")
+                    : t("طلب تقديم لمنتج", "Product request submission")}
               </DialogTitle>
             </DialogHeader>
             <div className="space-y-4 mt-4">
               <div>
-                <Label>{t("اسم العميل", "Customer Name")}</Label>
-                <Input
-                  value={newRequest.customerName}
-                  onChange={(e) =>
-                    setNewRequest({ ...newRequest, customerName: e.target.value })
-                  }
-                  placeholder={t("أدخل اسم العميل", "Enter customer name")}
-                />
+                <Label>{t("العميل", "Customer")}</Label>
+                {editingRequest ? (
+                  <Input value={newRequest.customerName} readOnly className="mt-1 bg-muted" />
+                ) : (
+                  <SearchableSelect
+                    className="mt-1"
+                    value={selectedCustomerId}
+                    onValueChange={handleCustomerSelect}
+                    placeholder={t("اختر العميل...", "Select customer...")}
+                    searchPlaceholder={t("ابحث عن عميل...", "Search customer...")}
+                    emptyText={t("لا يوجد عملاء", "No customers")}
+                    options={customerOptions}
+                  />
+                )}
+                {newRequest.customerPhone && (
+                  <p className="text-xs text-muted-foreground mt-1" dir="ltr">
+                    {newRequest.customerPhone}
+                  </p>
+                )}
               </div>
-              <div>
-                <Label>{t("رقم الهاتف", "Phone Number")}</Label>
-                <Input
-                  value={newRequest.customerPhone}
-                  onChange={(e) =>
-                    setNewRequest({ ...newRequest, customerPhone: e.target.value })
-                  }
-                  placeholder="07xxxxxxxx"
-                  dir="ltr"
-                />
-              </div>
-              <div>
-                <Label>{t("وصف المنتج المطلوب", "Requested Product Description")}</Label>
-                <Textarea
-                  value={newRequest.productDescription}
-                  onChange={(e) =>
-                    setNewRequest({ ...newRequest, productDescription: e.target.value })
-                  }
-                  placeholder={t(
-                    "اكتب وصف تفصيلي للمنتج المطلوب...",
-                    "Write a detailed description of the requested product..."
+
+              {requestType === "warehouse" && !editingRequest && (
+                <>
+                  <div>
+                    <Label>{t("منتجات من مستودعك", "Products from your warehouse")}</Label>
+                    <Input
+                      className="mt-1"
+                      value={warehouseProductSearch}
+                      onChange={(e) => setWarehouseProductSearch(e.target.value)}
+                      placeholder={t("ابحث عن منتج...", "Search product...")}
+                    />
+                    <div className="mt-2 max-h-40 overflow-y-auto border rounded-lg divide-y">
+                      {filteredWarehouseProducts.length === 0 ? (
+                        <p className="p-3 text-sm text-muted-foreground text-center">
+                          {t("لا منتجات متاحة", "No available products")}
+                        </p>
+                      ) : (
+                        filteredWarehouseProducts.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className="w-full flex items-center justify-between gap-2 p-2 text-right hover:bg-muted/50 transition-colors"
+                            onClick={() => addWarehouseProduct(p)}
+                          >
+                            <span className="text-sm font-medium truncate">{p.name}</span>
+                            <span className="text-xs text-muted-foreground shrink-0">
+                              {t("متاح", "Avail")}: {p.availableStock}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                  {warehouseLines.length > 0 && (
+                    <div className="space-y-2">
+                      <Label>{t("المنتجات المختارة", "Selected products")}</Label>
+                      {warehouseLines.map((line) => (
+                        <div key={line.lineKey} className="flex items-center gap-2 p-2 rounded-lg border">
+                          <span className="flex-1 text-sm font-medium truncate">{line.productName}</span>
+                          <Input
+                            type="number"
+                            min={1}
+                            max={line.availableStock}
+                            className="w-20 h-8"
+                            value={line.quantity}
+                            onChange={(e) =>
+                              updateWarehouseLineQty(line.lineKey, parseInt(e.target.value) || 1)
+                            }
+                          />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 shrink-0"
+                            onClick={() => removeWarehouseLine(line.lineKey)}
+                          >
+                            <X size={14} />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
                   )}
-                />
-              </div>
+                </>
+              )}
+
+              {(requestType === "product_request" || editingRequest) && (
+                <>
+                  <div>
+                    <Label>{t("وصف المنتج المطلوب", "Requested Product Description")}</Label>
+                    <Textarea
+                      value={newRequest.productDescription}
+                      onChange={(e) =>
+                        setNewRequest({ ...newRequest, productDescription: e.target.value })
+                      }
+                      placeholder={t(
+                        "اكتب وصف تفصيلي للمنتج المطلوب...",
+                        "Write a detailed description of the requested product..."
+                      )}
+                    />
+                  </div>
+                  <div>
+                    <Label>{t("الكمية", "Quantity")}</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      value={newRequest.quantity}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (v === "" || v === "-")
+                          return setNewRequest({ ...newRequest, quantity: v });
+                        const n = parseInt(v, 10);
+                        setNewRequest({
+                          ...newRequest,
+                          quantity: !isNaN(n) && n < 1 ? "1" : v,
+                        });
+                      }}
+                      placeholder="1"
+                    />
+                  </div>
+                </>
+              )}
+
               <div>
-                <Label>{t("الكمية", "Quantity")}</Label>
-                <Input
-                  type="number"
-                  min={1}
-                  value={newRequest.quantity}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    if (v === "" || v === "-")
-                      return setNewRequest({ ...newRequest, quantity: v });
-                    const n = parseInt(v, 10);
-                    setNewRequest({
-                      ...newRequest,
-                      quantity: !isNaN(n) && n < 1 ? "1" : v,
-                    });
-                  }}
-                  placeholder="0"
-                />
-              </div>
-              <div>
-                <Label>{t("ملاحظات إضافية (اختياري)", "Additional Notes (optional)")}</Label>
+                <Label>{t("ملاحظات (اختياري)", "Notes (optional)")}</Label>
                 <Textarea
                   value={newRequest.notes}
                   onChange={(e) => setNewRequest({ ...newRequest, notes: e.target.value })}
-                  placeholder={t("أي ملاحظات أخرى...", "Any other notes...")}
+                  placeholder={t("أي ملاحظات...", "Any notes...")}
                 />
               </div>
               <div>
-                <Label>{t("صور المنتج (اختياري)", "Product images (optional)")}</Label>
+                <Label>{t("صور (اختياري)", "Images (optional)")}</Label>
                 <Input
                   type="file"
                   accept="image/*"
@@ -980,47 +1269,25 @@ export default function CustomerRequests() {
                     {t("عدد الصور المحددة:", "Selected images:")} {imageFiles.length}
                   </p>
                 ) : null}
-                {imageFiles.length === 0 &&
-                editingRequest &&
-                editingRequest.imageUrls &&
-                editingRequest.imageUrls.length > 0 ? (
-                  <div className="mt-2">
-                    <p className="text-xs text-muted-foreground mb-1">
-                      {t("الصور الحالية:", "Current images:")}
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {editingRequest.imageUrls.map((url, idx) => (
-                        <img
-                          key={idx}
-                          src={url}
-                          alt={`edit-${editingRequest.id}-${idx}`}
-                          className="w-16 h-16 object-cover rounded border"
-                          onError={(e) => {
-                            (e.currentTarget as HTMLImageElement).style.display = "none";
-                          }}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
               </div>
               <Button
                 onClick={editingRequest ? handleUpdateRequest : handleAddRequest}
                 className="w-full"
                 disabled={
-                  !newRequest.customerName ||
-                  !newRequest.customerPhone ||
-                  !newRequest.productDescription ||
-                  !newRequest.quantity ||
                   createMutation.isPending ||
-                  updateMutation.isPending
+                  updateMutation.isPending ||
+                  (!editingRequest &&
+                    (!selectedCustomerId ||
+                      (requestType === "warehouse" && warehouseLines.length === 0) ||
+                      (requestType === "product_request" &&
+                        (!newRequest.productDescription || !newRequest.quantity))))
                 }
               >
                 {createMutation.isPending || updateMutation.isPending
                   ? t("جاري الحفظ...", "Saving...")
                   : editingRequest
                     ? t("حفظ التعديلات", "Save Changes")
-                    : t("تقديم الطلب", "Submit Request")}
+                    : t("إنشاء الطلب", "Create Request")}
               </Button>
             </div>
           </DialogContent>
@@ -1170,15 +1437,25 @@ export default function CustomerRequests() {
                         <Trash2 size={16} className="text-destructive" />
                       </Button>
                     )}
-                    {request.status === "معلق" && canManageRequests && (
+                    {request.status === "معلق" && (canEditRequests || request.requestedBy === user?.name) && (
                       <>
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => handleStatusChange(request.id, "قيد التوفير")}
+                          className="gap-1 text-success hover:text-success"
+                          onClick={() => handleStatusChange(request.id, "تم التوفير")}
                           disabled={updateMutation.isPending}
                         >
-                          {t("بدء التوفير", "Start Sourcing")}
+                          <Check size={16} />
+                          {t("تم توفيرها", "Provided")}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleStatusChange(request.id, "لم يتم التوفير")}
+                          disabled={updateMutation.isPending}
+                        >
+                          {t("لم يتم توفيرها", "Not provided")}
                         </Button>
                         <Button
                           variant="outline"
@@ -1188,19 +1465,9 @@ export default function CustomerRequests() {
                           disabled={updateMutation.isPending}
                         >
                           <X size={16} />
+                          {t("إلغاء", "Cancel")}
                         </Button>
                       </>
-                    )}
-                    {canPrepareRequest(request) && (
-                      <Button
-                        variant="default"
-                        size="sm"
-                        className="gap-1"
-                        onClick={() => openPrepareDialog(request)}
-                      >
-                        <Package size={16} />
-                        {t("تجهيز الطلبية", "Prepare Order")}
-                      </Button>
                     )}
                     {request.status === "بانتظار الموافقة" && canApprove && (
                       <Button
@@ -1278,11 +1545,10 @@ export default function CustomerRequests() {
                     </div>
                   )}
 
-                  {preparedLines.length > 0 &&
-                    (request.status === "بانتظار الموافقة" || request.status === "مكتمل") && (
+                  {preparedLines.length > 0 && (
                       <div className="mt-3 pt-3 border-t border-primary/10">
                         <p className="text-sm text-muted-foreground mb-2">
-                          {t("المنتجات المجهزة", "Prepared products")}:
+                          {t("المنتجات", "Products")}:
                         </p>
                         <div className="space-y-1">
                           {preparedLines.map((line) => (
@@ -1292,8 +1558,9 @@ export default function CustomerRequests() {
                             >
                               <span>{line.productName}</span>
                               <span className="text-muted-foreground shrink-0">
-                                {line.quantity} × {line.price} ={" "}
-                                {(line.quantity * line.price).toFixed(2)} د.أ
+                                {line.price > 0
+                                  ? `${line.quantity} × ${line.price} = ${(line.quantity * line.price).toFixed(2)} د.أ`
+                                  : `${line.quantity}`}
                               </span>
                             </div>
                           ))}

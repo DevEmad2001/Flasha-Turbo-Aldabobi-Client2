@@ -181,17 +181,22 @@ console.log('⏳ Waiting for database connection and schema migrations...');
 
   const clearAllTables = (cb) => {
     let i = 0;
+    const next = () => {
+      if (i >= clearTables.length) {
+        if (isSqlServer) return cb();
+        db.run('DELETE FROM sqlite_sequence', () => {
+          db.run('PRAGMA foreign_keys = ON', () => cb());
+        });
+        return;
+      }
+      const table = clearTables[i++];
+      db.run(`DELETE FROM ${table}`, () => next());
+    };
+    if (isSqlServer) {
+      next();
+      return;
+    }
     db.run('PRAGMA foreign_keys = OFF', () => {
-      const next = () => {
-        if (i >= clearTables.length) {
-          db.run('DELETE FROM sqlite_sequence', () => {
-            db.run('PRAGMA foreign_keys = ON', () => cb());
-          });
-          return;
-        }
-        const table = clearTables[i++];
-        db.run(`DELETE FROM ${table}`, () => next());
-      };
       next();
     });
   };

@@ -18,10 +18,11 @@ export interface CustomerRequest {
   notes?: string;
   imageUrls?: string[];
   date: string;
-  status: "معلق" | "قيد التوفير" | "متوفر" | "ملغي" | "بانتظار الموافقة" | "مكتمل";
+  status: "معلق" | "قيد التوفير" | "متوفر" | "ملغي" | "بانتظار الموافقة" | "مكتمل" | "تم التوفير" | "لم يتم التوفير";
   requestedBy: string;
   employeeId?: string;
   employeeName?: string;
+  requestType?: "warehouse" | "product_request" | string;
   linkedSaleId?: string | null;
   preparedAt?: string | null;
   approvedAt?: string | null;
@@ -44,7 +45,7 @@ export const getCustomerRequests = async (): Promise<CustomerRequest[]> => {
   }));
 };
 
-export const createCustomerRequest = async (request: Omit<CustomerRequest, 'id'>): Promise<CustomerRequest> => {
+export const createCustomerRequest = async (request: Omit<CustomerRequest, 'id'> & { preparedProducts?: PreparedProductLine[] }): Promise<CustomerRequest> => {
   const response = await fetch(`${API_BASE_URL}/customer-requests`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

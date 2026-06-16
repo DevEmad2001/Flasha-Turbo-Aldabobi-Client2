@@ -2607,7 +2607,7 @@ export default function Sales() {
         {filteredSales.map((sale) => (
           <div 
             key={sale.id} 
-            className={`glass-card rounded-xl p-6 cursor-pointer hover:shadow-lg transition-all ${
+            className={`glass-card rounded-xl p-4 sm:p-6 cursor-pointer hover:shadow-lg transition-all ${
               sale.reissueSourceReturnId || sale.reissuedFromInvoiceId
                 ? "border-s-[3px] border-s-indigo-500/85 bg-indigo-500/[0.07] dark:bg-indigo-950/25"
                 : ""
@@ -2618,19 +2618,17 @@ export default function Sales() {
               const isReadOnly = invoiceHasAcceptedReturn(sale.id);
               return (
                 <>
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
-              <div className="flex items-center gap-4">
-                <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
-                  <Receipt size={24} />
+            <div className="flex flex-col gap-4 mb-4">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
+                  <Receipt size={22} className="sm:hidden" />
+                  <Receipt size={24} className="hidden sm:block" />
                 </div>
-                <div>
+                <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="font-semibold text-lg">{sale.id}</h3>
+                    <h3 className="font-semibold text-base sm:text-lg break-all">{sale.id}</h3>
                     <Badge variant="outline" className={paymentColors[sale.paymentType]}>
                       {sale.paymentType}
-                    </Badge>
-                    <Badge variant="outline" className={priceLevelColors[sale.priceLevel]}>
-                      {sale.priceLevel}
                     </Badge>
                     {sale.status === "suspended" && (
                       <Badge variant="outline" className="border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-600">
@@ -2681,22 +2679,24 @@ export default function Sales() {
                 </div>
               </div>
               
-              <div className="flex items-center gap-4">
-                <div className="text-left">
-                  <p className="text-sm text-muted-foreground">الإجمالي</p>
-                  <p className="text-xl font-bold text-primary">{sale.total} د.أ</p>
+              <div className="grid grid-cols-3 gap-2 sm:gap-4 sm:flex sm:items-center sm:justify-between">
+                <div className="rounded-lg bg-muted/30 p-2 sm:p-0 sm:bg-transparent text-center sm:text-start">
+                  <p className="text-xs sm:text-sm text-muted-foreground whitespace-nowrap">الإجمالي</p>
+                  <p className="text-base sm:text-xl font-bold text-primary whitespace-nowrap">{sale.total} د.أ</p>
                 </div>
-                <div className="text-left">
-                  <p className="text-sm text-muted-foreground">المدفوع</p>
-                  <p className="text-xl font-bold text-success">{sale.paidAmount} د.أ</p>
+                <div className="rounded-lg bg-muted/30 p-2 sm:p-0 sm:bg-transparent text-center sm:text-start">
+                  <p className="text-xs sm:text-sm text-muted-foreground whitespace-nowrap">المدفوع</p>
+                  <p className="text-base sm:text-xl font-bold text-success whitespace-nowrap">{sale.paidAmount} د.أ</p>
                 </div>
-                {sale.remainingAmount > 0 && (
-                  <div className="text-left">
-                    <p className="text-sm text-muted-foreground">المتبقي</p>
-                    <p className="text-xl font-bold text-warning">{sale.remainingAmount} د.أ</p>
+                {sale.remainingAmount > 0 ? (
+                  <div className="rounded-lg bg-muted/30 p-2 sm:p-0 sm:bg-transparent text-center sm:text-start">
+                    <p className="text-xs sm:text-sm text-muted-foreground whitespace-nowrap">المتبقي</p>
+                    <p className="text-base sm:text-xl font-bold text-warning whitespace-nowrap">{sale.remainingAmount} د.أ</p>
                   </div>
+                ) : (
+                  <div className="hidden sm:block" />
                 )}
-                <div className="flex gap-2">
+                <div className="col-span-3 flex flex-wrap gap-2 sm:col-span-1 sm:ms-auto">
                   {canExchangeSale(sale) && !isReadOnly && (
                   <Button
                     variant="outline"
@@ -2776,8 +2776,8 @@ export default function Sales() {
               </div>
             </div>
             
-            <div className="flex items-center gap-3 p-3 rounded-lg bg-muted/30">
-              <User size={18} className="text-muted-foreground" />
+            <div className="flex items-center gap-3 p-3 rounded-lg bg-muted/30 flex-wrap">
+              <User size={18} className="text-muted-foreground shrink-0" />
               <span className="font-medium">{sale.customer.name}</span>
               <span className="text-muted-foreground">|</span>
               <span className="text-muted-foreground" dir="ltr">{sale.customer.phone}</span>
@@ -2886,9 +2886,6 @@ export default function Sales() {
               <div className="flex gap-2 flex-wrap">
                 <Badge variant="outline" className={paymentColors[selectedSale.paymentType]}>
                   {selectedSale.paymentType}
-                </Badge>
-                <Badge variant="outline" className={priceLevelColors[selectedSale.priceLevel]}>
-                  {selectedSale.priceLevel}
                 </Badge>
                 {selectedSale.paymentType === "مقسّم" &&
                   selectedSale.payments &&

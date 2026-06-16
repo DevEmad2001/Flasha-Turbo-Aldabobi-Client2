@@ -208,6 +208,7 @@ if (!isSqlServer && dbDialect !== 'sqlitecloud') {
   ensureColumn('customer_requests', 'approvedBy TEXT');
   ensureColumn('customer_requests', 'rejectionReason TEXT');
   ensureColumn('customer_requests', 'preparedProducts TEXT');
+  ensureColumn('customer_requests', 'requestType TEXT');
 }
 // SQL Server: عمود mainStockSale يُضاف داخل database-sqlserver.js بعد pool.connect() — لا تستدعِ ensureColumn هنا.
 
@@ -5190,15 +5191,32 @@ app.get('/customer-requests', (req, res) => {
 });
 
 app.post('/customer-requests', (req, res) => {
-  const { customerName, customerPhone, productDescription, quantity, notes, date, status, imageUrls } = req.body;
+  const { customerName, customerPhone, productDescription, quantity, notes, date, status, imageUrls, requestType, preparedProducts } = req.body;
   const actor = actorEmployeeFields(req, 'manage_customer_requests');
   const requestedBy = actor.employeeName || String(req.auth?.username || '');
   const imagesJson = imageUrls && Array.isArray(imageUrls) ? JSON.stringify(imageUrls) : null;
-  const sql = `INSERT INTO customer_requests (customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, employeeId, employeeName, images) 
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-  db.run(sql, [customerName, customerPhone, productDescription, quantity, notes, date, status || 'معلق', requestedBy, actor.employeeId, actor.employeeName, imagesJson], function(err) {
+  const preparedJson = preparedProducts && Array.isArray(preparedProducts) ? JSON.stringify(preparedProducts) : null;
+  const reqType = requestType ? String(requestType) : (preparedJson ? 'warehouse' : 'product_request');
+  const sql = `INSERT INTO customer_requests (customerName, customerPhone, productDescription, quantity, notes, date, status, requestedBy, employeeId, employeeName, images, preparedProducts, requestType) 
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  db.run(sql, [customerName, customerPhone, productDescription, quantity, notes, date, status || 'معلق', requestedBy, actor.employeeId, actor.employeeName, imagesJson, preparedJson, reqType], function(err) {
     if (err) return res.status(400).json({ error: err.message });
-    res.json({ id: String(this.lastID), customerName, customerPhone, productDescription, quantity, notes, date, status: status || 'معلق', requestedBy, employeeId: actor.employeeId, employeeName: actor.employeeName, imageUrls: imageUrls || [] });
+    res.json({
+      id: String(this.lastID),
+      customerName,
+      customerPhone,
+      productDescription,
+      quantity,
+      notes,
+      date,
+      status: status || 'معلق',
+      requestedBy,
+      employeeId: actor.employeeId,
+      employeeName: actor.employeeName,
+      imageUrls: imageUrls || [],
+      requestType: reqType,
+      preparedProducts: preparedProducts || null,
+    });
   });
 });
 
@@ -6614,13 +6632,17 @@ app.get('/lost-items', (req, res) => {
 });
 
 app.post('/lost-items', (req, res) => {
-  const { productId, productName, quantity, dateLost, notes, createdBy, employeeId, employeeName } = req.body;
+  const { productId, productName, quantity, dateLost, notes, createdBy, employeeId, employeeName, mainStock } = req.body;
   const qty = Math.abs(Number(quantity) || 1);
+  const fromMainStock = Boolean(mainStock);
   const empId = String(employeeId || '').trim();
 
-  if (!empId) return res.status(400).json({ error: 'معرّف البائع (الموظف) مطلوب' });
+  if (!fromMainStock && !empId) return res.status(400).json({ error: 'معرّف البائع (الموظف) مطلوب' });
   if (!productId) return res.status(400).json({ error: 'معرّف المنتج مطلوب' });
   if (qty <= 0) return res.status(400).json({ error: 'الكمية يجب أن تكون أكبر من صفر' });
+  if (fromMainStock && String(productId).toLowerCase().startsWith('ext:')) {
+    return res.status(400).json({ error: 'لا يمكن تسجيل منتج خارجي من المخزون الرئيسي' });
+  }
 
   const createdAt = new Date().toISOString();
   const pid = String(productId);
@@ -6697,12 +6719,19 @@ app.post('/lost-items', (req, res) => {
         }
         const costPrice = Number(row.cost) || 0;
         const salePrice = Number(row.price) || costPrice;
-        applyEmployeeWarehouseDelta(empId, String(row.id), -qty, (dedErr) => {
+        const deductStock = fromMainStock
+          ? (cb) => applyMainWarehouseProductSaleDelta(String(row.id), qty, cb)
+          : (cb) => applyEmployeeWarehouseDelta(empId, String(row.id), -qty, cb);
+        deductStock((dedErr) => {
           if (dedErr) {
             db.run('ROLLBACK');
             return res.status(400).json({ error: dedErr.message });
           }
-          insertLostItem(row.name || productName, costPrice, salePrice);
+          insertLostItem(
+            row.name || productName,
+            costPrice,
+            salePrice
+          );
         });
       }
     );

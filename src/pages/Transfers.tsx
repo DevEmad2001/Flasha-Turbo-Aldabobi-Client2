@@ -2,7 +2,7 @@ import { useState, useMemo, useCallback } from "react";
 import { ProductVersionsPopover, ColoredVersionsList } from "@/components/ProductVersionsPopover";
 import { Plus, Search, ArrowLeftRight, ArrowRight, Package, User, Check, X, Eye, AlertCircle, Tag, Trash2 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getProducts, getProductStockSummary } from "@/api/products";
+import { getProducts } from "@/api/products";
 import { getEmployees } from "@/api/employees";
 import { getTransfers, createTransfer, updateTransferStatus, deleteTransfer } from "@/api/transfers";
 import { getEmployeeWarehouses, getEmployeeWithdrawnSummary } from "@/api/employeeWarehouses";
@@ -61,7 +61,6 @@ export default function Transfers() {
   
   // Data Fetching
   const { data: apiProducts = [] } = useQuery({ queryKey: ['products'], queryFn: getProducts });
-  const { data: stockSummary = [] } = useQuery({ queryKey: ['productStockSummary'], queryFn: getProductStockSummary });
   const { data: apiEmployees = [] } = useQuery({ queryKey: ['employees'], queryFn: getEmployees });
   const { data: apiTransfers = [] } = useQuery({ 
     queryKey: ['transfers', seesAllTransfers ? 'all' : user?.id],
@@ -83,18 +82,6 @@ export default function Transfers() {
     queryFn: () => getEmployeeWithdrawnSummary(String(user!.id)),
     enabled: !isAdmin && Boolean(user?.id)
   });
-
-  const stockByProductId = useMemo(() => {
-    const map = new Map<string, { total: number; main: number; employee: number }>();
-    for (const s of stockSummary) {
-      map.set(String(s.productId), {
-        total: s.totalStock,
-        main: s.mainStock,
-        employee: s.employeeStock,
-      });
-    }
-    return map;
-  }, [stockSummary]);
 
   // تطبيع شكل الاستجابة (دعم id أو employeeId)
   const employeeWarehouses = useMemo(() => (employeeWarehousesRaw || []).map((w: any) => ({
@@ -444,11 +431,11 @@ export default function Transfers() {
                   </select>
                 </div>
 
-                {/* Category Selection - native select to avoid Popover positioning bug inside modal */}
+                {/* Category Selection — chip toggles */}
                 <div>
-                  <Label className="text-xs mb-1 flex items-center gap-1">
+                  <Label className="text-xs mb-1.5 flex items-center gap-1">
                     <Tag size={12} />
-                    {language === "ar" ? "اختر الفئات" : "Select Categories"}
+                    {language === "ar" ? "اختر الفئات (يمكن اختيار أكثر من فئة)" : "Select categories (multi-select)"}
                   </Label>
                   {categories.length === 0 ? (
                     <p className="text-xs text-muted-foreground py-1.5">
@@ -457,19 +444,33 @@ export default function Transfers() {
                         : "No categories. Ensure you have withdrawn products (employee warehouses) or select source employee if admin."}
                     </p>
                   ) : (
-                  <select
-                    multiple
-                    value={newTransfer.selectedCategories}
-                    onChange={(e) => {
-                      const selected = Array.from(e.target.selectedOptions, opt => opt.value);
-                      setNewTransfer(prev => ({ ...prev, selectedCategories: selected }));
-                    }}
-                    className="flex min-h-[100px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
-                  >
-                    {categories.map(cat => (
-                      <option key={cat} value={cat}>{cat}</option>
-                    ))}
-                  </select>
+                    <div className="flex flex-wrap gap-2 p-2 rounded-lg border border-input bg-muted/20 min-h-[44px]">
+                      {categories.map((cat) => {
+                        const selected = newTransfer.selectedCategories.includes(cat);
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => handleCategoryToggle(cat)}
+                            className={cn(
+                              "px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
+                              selected
+                                ? "bg-primary text-primary-foreground border-primary"
+                                : "bg-background text-foreground border-border hover:border-primary/50"
+                            )}
+                          >
+                            {cat}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {newTransfer.selectedCategories.length > 0 && (
+                    <p className="text-[11px] text-muted-foreground mt-1">
+                      {language === "ar"
+                        ? `مختار: ${newTransfer.selectedCategories.join("، ")}`
+                        : `Selected: ${newTransfer.selectedCategories.join(", ")}`}
+                    </p>
                   )}
                 </div>
                 
@@ -522,7 +523,7 @@ export default function Transfers() {
                               const productId = String(product.id);
                               const selected = newTransfer.selectedProducts.find(sp => String(sp.productId) === productId);
                               const quantity = selected?.quantity || 0;
-                              const stockInfo = stockByProductId.get(productId);
+                              const availableQty = product.stock ?? 0;
                               
                               return (
                                 <div 
@@ -548,8 +549,8 @@ export default function Transfers() {
                                         <span>•</span>
                                         <span>
                                           {language === "ar"
-                                            ? `المتوفر: ${stockInfo?.total ?? product.stock} (رئيسي: ${stockInfo?.main ?? 0} | موظفين: ${stockInfo?.employee ?? 0})`
-                                            : `Available: ${stockInfo?.total ?? product.stock} (Main: ${stockInfo?.main ?? 0} | Employees: ${stockInfo?.employee ?? 0})`}
+                                            ? `المتوفر: ${availableQty}`
+                                            : `Available: ${availableQty}`}
                                         </span>
                                       </div>
                                     </div>
