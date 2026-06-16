@@ -22,7 +22,7 @@ export interface CustomerRequest {
   requestedBy: string;
   employeeId?: string;
   employeeName?: string;
-  requestType?: "warehouse" | "product_request" | string;
+  requestType?: "warehouse" | "product_request" | "supply_request" | string;
   linkedSaleId?: string | null;
   preparedAt?: string | null;
   approvedAt?: string | null;

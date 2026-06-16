@@ -12,6 +12,9 @@ const sql = require('mssql');
 const { sqlServerPoolConfig } = require('./config');
 
 const DELETE_ORDER = [
+  'stock_movements',
+  'damage_records',
+  'lost_items',
   'customers',
   'suppliers',
   'notifications',
@@ -35,6 +38,7 @@ const DELETE_ORDER = [
   'roles',
   'expense_categories',
   'categories',
+  'app_settings',
 ];
 
 function qident(name) {
@@ -78,6 +82,18 @@ async function ensureSalesReissueColumns(pool) {
   await ensureColumn(pool, 'customer_requests', 'approvedBy', 'approvedBy NVARCHAR(255)');
   await ensureColumn(pool, 'customer_requests', 'rejectionReason', 'rejectionReason NVARCHAR(MAX)');
   await ensureColumn(pool, 'customer_requests', 'preparedProducts', 'preparedProducts NVARCHAR(MAX)');
+  await ensureColumn(pool, 'customer_requests', 'requestType', 'requestType NVARCHAR(50)');
+  await ensureColumn(pool, 'customer_requests', 'employeeId', 'employeeId NVARCHAR(255)');
+  await ensureColumn(pool, 'customer_requests', 'employeeName', 'employeeName NVARCHAR(255)');
+  await ensureColumn(pool, 'sales', 'mainStockSale', 'mainStockSale INT');
+  await ensureColumn(pool, 'sales', 'discount_percentage', 'discount_percentage FLOAT DEFAULT 0');
+  await ensureColumn(pool, 'sales', 'discount_amount', 'discount_amount FLOAT DEFAULT 0');
+  await ensureColumn(pool, 'sales', 'final_total', 'final_total FLOAT DEFAULT 0');
+  await ensureColumn(pool, 'lost_items', 'status', "status NVARCHAR(50) DEFAULT 'missing'");
+  await ensureColumn(pool, 'lost_items', 'employeeId', 'employeeId NVARCHAR(255)');
+  await ensureColumn(pool, 'lost_items', 'employeeName', 'employeeName NVARCHAR(255)');
+  await ensureColumn(pool, 'lost_items', 'costPrice', 'costPrice FLOAT DEFAULT 0');
+  await ensureColumn(pool, 'lost_items', 'salePrice', 'salePrice FLOAT DEFAULT 0');
 }
 
 async function verifyReissueColumns(pool) {
@@ -104,6 +120,10 @@ async function main() {
     console.error('Missing SQL Server connection string (SQL_SERVER_CONNECTION_STRING or DATABASE_URL).');
     process.exit(1);
   }
+
+  console.log('Ensuring full schema via database.js ready…');
+  const { ready } = require('./database');
+  await ready;
 
   const pool = new sql.ConnectionPool(sqlServerPoolConfig);
   await pool.connect();
@@ -148,14 +168,20 @@ async function main() {
 
   await pool
     .request()
-    .query(`INSERT INTO ${qtable('roles')} (name, permissions) VALUES (N'admin', N'[]')`);
-  console.log('Inserted role: admin (id=1)');
+    .query(`INSERT INTO ${qtable('roles')} (name, permissions) VALUES (N'admin', N'["all"]')`);
+  console.log('Inserted role: admin (id=1) with permissions ["all"]');
 
   await pool.request().query(
     `INSERT INTO ${qtable('employees')} (name, username, password, phone, role, salary, startDate, status)
      VALUES (N'مدير النظام', N'admin', N'admin', N'', N'admin', 0, N'', N'active')`
   );
   console.log('Inserted employee: username=admin password=admin status=active');
+
+  await pool.request().query(`
+    IF NOT EXISTS (SELECT 1 FROM ${qtable('app_settings')} WHERE setting_key = N'session_idle_timeout_minutes')
+      INSERT INTO ${qtable('app_settings')} (setting_key, setting_value) VALUES (N'session_idle_timeout_minutes', N'3');
+  `);
+  console.log('Seeded app_settings.session_idle_timeout_minutes');
 
   if (await tableExists(pool, 'sales')) {
     await ensureSalesReissueColumns(pool);

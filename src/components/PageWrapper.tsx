@@ -28,10 +28,10 @@ export default function PageWrapper({
       
       <div className="space-y-4 animate-fade-in sm:space-y-6">
         {(title || description || icon || actions) && (
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4">
-          <div className="flex items-center gap-3 sm:gap-4">
+          <div className="mobile-page-header-row">
+          <div className="mobile-page-header-brand">
             {icon && (
-              <div className={`relative rounded-2xl bg-gradient-to-br p-3 shadow-lg group sm:p-4 ${gradient}`}>
+              <div className={`mobile-page-icon group bg-gradient-to-br ${gradient}`}>
                 <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-white/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
                 <div className="text-white">
                   {icon}
@@ -40,14 +40,14 @@ export default function PageWrapper({
                 <div className={`absolute -inset-1 rounded-2xl bg-gradient-to-br ${gradient} opacity-30 blur-lg -z-10`} />
               </div>
             )}
-            <div>
+            <div className="min-w-0">
               {title && (
-                <h1 className="text-2xl md:text-3xl font-bold text-foreground animate-slide-in-right" style={{ animationDelay: '100ms' }}>
+                <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-foreground animate-slide-in-right" style={{ animationDelay: '100ms' }}>
                   {title}
                 </h1>
               )}
               {description && (
-                <p className="text-muted-foreground mt-1 animate-slide-in-right" style={{ animationDelay: '200ms' }}>
+                <p className="text-xs sm:text-sm text-muted-foreground mt-0.5 sm:mt-1 animate-slide-in-right" style={{ animationDelay: '200ms' }}>
                   {description}
                 </p>
               )}
@@ -55,7 +55,7 @@ export default function PageWrapper({
           </div>
           
           {actions && (
-            <div className="animate-scale-in" style={{ animationDelay: '300ms' }}>
+            <div className="w-full sm:w-auto shrink-0 animate-scale-in" style={{ animationDelay: '300ms' }}>
               {actions}
             </div>
           )}

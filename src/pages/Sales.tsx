@@ -1850,20 +1850,22 @@ export default function Sales() {
         <div className="absolute bottom-20 left-10 w-80 h-80 bg-emerald-400/5 rounded-full blur-3xl animate-pulse animation-delay-200" />
       </div>
       
-      <div className="space-y-6 animate-fade-in">
+      <div className="space-y-4 sm:space-y-6 animate-fade-in">
         {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="p-4 rounded-2xl bg-gradient-to-br from-green-500 to-emerald-400 shadow-lg relative group">
-              <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-white/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-              <ShoppingCart size={28} className="text-white relative z-10" />
-              <div className="absolute -inset-1 rounded-2xl bg-gradient-to-br from-green-500 to-emerald-400 opacity-30 blur-lg -z-10" />
+        <div className="mobile-page-header">
+          <div className="mobile-page-header-row">
+            <div className="mobile-page-header-brand">
+              <div className="mobile-page-icon group bg-gradient-to-br from-green-500 to-emerald-400">
+                <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-white/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+                <ShoppingCart size={22} className="text-white relative z-10 sm:hidden" />
+                <ShoppingCart size={28} className="text-white relative z-10 hidden sm:block" />
+                <div className="absolute -inset-1 rounded-2xl bg-gradient-to-br from-green-500 to-emerald-400 opacity-30 blur-lg -z-10" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-foreground animate-slide-in-right">المبيعات</h1>
+                <p className="text-xs sm:text-sm text-muted-foreground mt-0.5 sm:mt-1 animate-slide-in-right animation-delay-100">إدارة عمليات البيع والفواتير</p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-3xl font-bold text-foreground animate-slide-in-right">المبيعات</h1>
-              <p className="text-muted-foreground mt-1 animate-slide-in-right animation-delay-100">إدارة عمليات البيع والفواتير</p>
-            </div>
-          </div>
         
         <Dialog open={isAddDialogOpen} onOpenChange={(open) => {
           setIsAddDialogOpen(open);
@@ -1872,7 +1874,7 @@ export default function Sales() {
         }}>
           {canCreateSales || canCreateSuspended ? (
           <DialogTrigger asChild>
-            <Button className="gap-2">
+            <Button className="gap-2 w-full sm:w-auto shrink-0">
               <Plus size={20} />
               عملية بيع جديدة
             </Button>
@@ -2490,12 +2492,13 @@ export default function Sales() {
             </ScrollArea>
           </DialogContent>
         </Dialog>
+          </div>
         </div>
 
 
       {/* Search & Filter */}
-      <div className="flex flex-col md:flex-row gap-4">
-        <div className="relative flex-1 max-w-md">
+      <div className="flex flex-col gap-3">
+        <div className="relative flex-1 w-full max-w-none sm:max-w-md">
           <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={20} />
           <Input
             value={searchQuery}
@@ -2504,6 +2507,7 @@ export default function Sales() {
             className="pr-10"
           />
         </div>
+        <div className="mobile-filter-scroll">
         <Button
           variant={showUnpaidOnly ? "default" : "outline"}
           className="gap-2"
@@ -2516,7 +2520,7 @@ export default function Sales() {
           }}
         >
           <Filter size={18} />
-          {showUnpaidOnly ? "عرض الكل" : "الفواتير غير المسددة"}
+          {showUnpaidOnly ? "عرض الكل" : "غير المسددة"}
         </Button>
         <Button
           variant={showSuspendedOnly ? "default" : "outline"}
@@ -2530,7 +2534,7 @@ export default function Sales() {
           }}
         >
           <AlertCircle size={18} />
-          {showSuspendedOnly ? "عرض الكل" : "فواتير معلقة"}
+          {showSuspendedOnly ? "عرض الكل" : "معلقة"}
         </Button>
         <Button
           variant={showCancelledOnly ? "default" : "outline"}
@@ -2544,12 +2548,13 @@ export default function Sales() {
           }}
         >
           <X size={18} />
-          {showCancelledOnly ? "عرض الكل" : "فواتير ملغاة"}
+          {showCancelledOnly ? "عرض الكل" : "ملغاة"}
         </Button>
+        </div>
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+      <div className="mobile-stat-grid-4">
         <div className="stat-card">
           <div className="flex items-center justify-between">
             <div>
@@ -2828,14 +2833,16 @@ export default function Sales() {
 
       {/* View Invoice Dialog */}
       <Dialog open={isViewDialogOpen} onOpenChange={setIsViewDialogOpen}>
-        <DialogContent className="max-w-3xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center justify-between">
-              <span>تفاصيل الفاتورة {selectedSale?.id}</span>
+        <DialogContent className="max-w-3xl max-h-[92dvh] overflow-y-auto p-4 sm:p-6">
+          <DialogHeader className="text-start pe-8">
+            <DialogTitle className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <span className="text-base sm:text-lg leading-snug break-all">
+                تفاصيل الفاتورة {selectedSale?.id}
+              </span>
               <Button
                 variant="outline"
                 size="sm"
-                className="gap-2"
+                className="gap-2 w-full sm:w-auto shrink-0"
                 onClick={() => selectedSale && handlePrintInvoice(selectedSale)}
               >
                 <Printer size={16} />
@@ -2845,26 +2852,25 @@ export default function Sales() {
           </DialogHeader>
           
           {selectedSale && (
-            <ScrollArea className="max-h-[80vh] pr-2">
-              <div className="space-y-6 mt-4" ref={printRef}>
+            <div className="space-y-4 sm:space-y-6 mt-2 sm:mt-4" ref={printRef}>
               {/* Customer & Sale Info */}
-              <div className="grid grid-cols-2 gap-4">
-                <div className="p-4 rounded-lg bg-muted/30 border border-border">
-                  <h4 className="font-semibold mb-2 text-sm text-muted-foreground">معلومات العميل</h4>
-                  <p className="font-medium">{selectedSale.customer.name}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3 sm:p-4 rounded-lg bg-muted/20 border border-border">
+                  <h4 className="font-semibold mb-1.5 text-xs sm:text-sm text-muted-foreground">معلومات العميل</h4>
+                  <p className="font-medium text-sm sm:text-base">{selectedSale.customer.name}</p>
                   <p className="text-sm text-muted-foreground" dir="ltr">{selectedSale.customer.phone}</p>
                 </div>
-                <div className="p-4 rounded-lg bg-muted/30 border border-border">
-                  <h4 className="font-semibold mb-2 text-sm text-muted-foreground">معلومات الفاتورة</h4>
+                <div className="p-3 sm:p-4 rounded-lg bg-muted/20 border border-border">
+                  <h4 className="font-semibold mb-1.5 text-xs sm:text-sm text-muted-foreground">معلومات الفاتورة</h4>
                   <p className="text-sm">التاريخ: {selectedSale.date}</p>
-              <p className="text-sm">الموظف: {isAdmin ? selectedSale.employeeName : (user?.username || (user?.name ? "أنت" : "—"))}</p>
+                  <p className="text-sm">الموظف: {isAdmin ? selectedSale.employeeName : (user?.username || (user?.name ? "أنت" : "—"))}</p>
                 </div>
               </div>
 
               {(selectedSale.reissueSourceReturnId || selectedSale.reissuedFromInvoiceId) && (
-                <div className="rounded-lg border border-indigo-300/80 bg-indigo-50/90 dark:bg-indigo-950/40 dark:border-indigo-700 p-3 text-sm text-indigo-900 dark:text-indigo-100">
+                <div className="rounded-lg border border-border bg-muted/30 p-3 text-sm">
                   <p className="font-semibold">تقيد من أصل مرتجع</p>
-                  <p className="mt-1 opacity-90">
+                  <p className="mt-1 text-muted-foreground">
                     {selectedSale.reissueSourceReturnId && (
                       <>مرتجع #{selectedSale.reissueSourceReturnId}</>
                     )}
@@ -2876,21 +2882,21 @@ export default function Sales() {
               )}
 
               {selectedSale.notes && (
-                <div className="p-4 rounded-lg bg-muted/30 border border-border">
-                  <h4 className="font-semibold mb-2 text-sm text-muted-foreground">تعليق الفاتورة</h4>
+                <div className="p-3 sm:p-4 rounded-lg bg-muted/20 border border-border">
+                  <h4 className="font-semibold mb-1.5 text-xs sm:text-sm text-muted-foreground">تعليق الفاتورة</h4>
                   <p className="text-sm leading-relaxed">{selectedSale.notes}</p>
                 </div>
               )}
 
               {/* Badges */}
-              <div className="flex gap-2 flex-wrap">
+              <div className="flex gap-1.5 sm:gap-2 flex-wrap">
                 <Badge variant="outline" className={paymentColors[selectedSale.paymentType]}>
                   {selectedSale.paymentType}
                 </Badge>
                 {selectedSale.paymentType === "مقسّم" &&
                   selectedSale.payments &&
                   selectedSale.payments.length > 0 && (
-                    <span className="w-full text-sm text-foreground basis-full border border-border/80 rounded-lg px-3 py-2 bg-muted/20">
+                    <span className="w-full text-sm text-foreground basis-full border border-border rounded-lg px-3 py-2 bg-muted/20">
                       <span className="text-muted-foreground">تفاصيل المقسّم: </span>
                       <span className="font-semibold tabular-nums">
                         {formatPaymentBreakdownDisplay(selectedSale.payments, "ar")}
@@ -2904,22 +2910,22 @@ export default function Sales() {
                   </Badge>
                 )}
                 {selectedSale.status === "suspended" && (
-                  <Badge variant="outline" className="border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-600">
+                  <Badge variant="outline" className="border-amber-400/60 bg-amber-500/5 text-amber-800 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-600/50">
                     <AlertCircle size={12} className="ml-1" />
                     فاتورة معلقة
                   </Badge>
                 )}
                 {selectedSale.items.some((it) => isExternalSaleItem(it.productId)) && (
-                  <Badge variant="outline" className="text-xs font-normal border-amber-500/35 text-amber-800 bg-amber-500/5 dark:text-amber-200 dark:border-amber-600/40">
+                  <Badge variant="outline" className="text-xs font-normal border-amber-500/25 text-amber-800 bg-amber-500/5 dark:text-amber-200 dark:border-amber-600/30">
                     يتضمن منتجاً خارجياً
                   </Badge>
                 )}
               </div>
 
-              {/* Products Table */}
+              {/* Products — desktop table */}
               <div>
-                <h4 className="font-semibold mb-3">المنتجات المباعة</h4>
-                <div className="border border-border rounded-lg overflow-x-auto">
+                <h4 className="font-semibold mb-2 sm:mb-3 text-sm sm:text-base">المنتجات المباعة</h4>
+                <div className="hidden md:block border border-border rounded-lg overflow-x-auto">
                   <table className="w-full table-fixed">
                     <thead className="bg-muted/50">
                       <tr>
@@ -2975,51 +2981,111 @@ export default function Sales() {
                     </tbody>
                   </table>
                 </div>
+
+                {/* Products — mobile cards */}
+                <div className="md:hidden space-y-2">
+                  {selectedSale.items.map((item, idx) => {
+                    const ret = getReturnedQty(selectedSale.id, item.productId);
+                    const fullyReturned = ret >= item.quantity && item.quantity > 0;
+                    const extLine = isExternalSaleItem(item.productId);
+                    const lineTotal = formatMoney(item.quantity * item.sellingPrice);
+                    return (
+                      <div
+                        key={idx}
+                        className={`rounded-lg border bg-card p-3 space-y-2 ${extLine ? "border-amber-500/25 bg-amber-500/[0.03]" : "border-border"}`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <p className="font-medium text-sm leading-snug break-words">{item.productName}</p>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              <span className="text-xs text-muted-foreground">#{idx + 1}</span>
+                              {extLine && (
+                                <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-amber-500/30 text-amber-700 dark:text-amber-400">
+                                  خارجي
+                                </Badge>
+                              )}
+                              {fullyReturned && (
+                                <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-rose-300 text-rose-700 dark:text-rose-400">
+                                  ملغاة
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+                          <p className="text-sm font-bold shrink-0 tabular-nums">{lineTotal} د.أ</p>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-center">
+                          <div className="rounded-md bg-muted/40 px-2 py-1.5">
+                            <p className="text-[10px] text-muted-foreground">الكمية</p>
+                            <p className="text-sm font-semibold tabular-nums">{item.quantity}</p>
+                          </div>
+                          <div className="rounded-md bg-muted/40 px-2 py-1.5">
+                            <p className="text-[10px] text-muted-foreground">المرتجع</p>
+                            <p className={`text-sm font-semibold tabular-nums ${ret > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>
+                              {ret > 0 ? ret : "—"}
+                            </p>
+                          </div>
+                          <div className="rounded-md bg-muted/40 px-2 py-1.5">
+                            <p className="text-[10px] text-muted-foreground">السعر</p>
+                            <p className="text-sm font-semibold tabular-nums">{item.sellingPrice}</p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Totals */}
-              <div className="p-4 rounded-lg bg-primary/5 border border-primary/20">
-                <div className="flex justify-between items-center mb-2">
-                  <span className="font-semibold">الإجمالي</span>
-                  <span className="text-2xl font-bold text-primary">{selectedSale.total} د.أ</span>
-                </div>
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-muted-foreground">المدفوع</span>
-                  <span className="font-medium text-success">{selectedSale.paidAmount} د.أ</span>
-                </div>
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-muted-foreground">المتبقي</span>
-                  <span className="font-medium text-warning">{selectedSale.remainingAmount} د.أ</span>
+              <div className="rounded-xl border border-border bg-muted/20 p-3 sm:p-4 space-y-3">
+                <div className="grid grid-cols-3 gap-2 sm:gap-0 sm:flex sm:flex-col sm:space-y-2">
+                  <div className="rounded-lg bg-background/70 sm:bg-transparent p-2 sm:p-0 text-center sm:text-start sm:flex sm:justify-between sm:items-center">
+                    <span className="text-[11px] sm:text-sm text-muted-foreground block sm:inline">الإجمالي</span>
+                    <span className="text-base sm:text-2xl font-bold text-foreground sm:text-primary tabular-nums block sm:inline mt-0.5 sm:mt-0">
+                      {selectedSale.total} د.أ
+                    </span>
+                  </div>
+                  <div className="rounded-lg bg-background/70 sm:bg-transparent p-2 sm:p-0 text-center sm:text-start sm:flex sm:justify-between sm:items-center">
+                    <span className="text-[11px] sm:text-sm text-muted-foreground block sm:inline">المدفوع</span>
+                    <span className="text-base sm:text-sm font-semibold text-success tabular-nums block sm:inline mt-0.5 sm:mt-0">
+                      {selectedSale.paidAmount} د.أ
+                    </span>
+                  </div>
+                  <div className="rounded-lg bg-background/70 sm:bg-transparent p-2 sm:p-0 text-center sm:text-start sm:flex sm:justify-between sm:items-center">
+                    <span className="text-[11px] sm:text-sm text-muted-foreground block sm:inline">المتبقي</span>
+                    <span className="text-base sm:text-sm font-semibold text-warning tabular-nums block sm:inline mt-0.5 sm:mt-0">
+                      {selectedSale.remainingAmount} د.أ
+                    </span>
+                  </div>
                 </div>
                 {selectedSale.dueDate && (
-                  <div className="flex justify-between items-center text-sm pt-1 border-t border-border/50">
+                  <div className="flex justify-between items-center text-sm pt-2 border-t border-border/50">
                     <span className="text-muted-foreground">تاريخ الاستحقاق</span>
-                    <span className="font-medium">{String(selectedSale.dueDate).slice(0, 10)}</span>
+                    <span className="font-medium tabular-nums">{String(selectedSale.dueDate).slice(0, 10)}</span>
                   </div>
                 )}
                 {selectedSale.lastPaymentDate &&
                   (selectedSale.remainingAmount > 0 || selectedSale.paidAmount > 0) && (
-                  <div className="flex justify-between items-center text-sm pt-1 border-t border-border/50">
+                  <div className="flex justify-between items-center text-sm pt-2 border-t border-border/50">
                     <span className="text-muted-foreground">آخر تاريخ تسديد</span>
-                    <span className="font-medium">{selectedSale.lastPaymentDate.slice(0, 10)}</span>
+                    <span className="font-medium tabular-nums">{selectedSale.lastPaymentDate.slice(0, 10)}</span>
                   </div>
                 )}
               </div>
 
               {/* Payments History */}
               {Array.isArray(selectedSale.payments) && selectedSale.payments.length > 0 && (
-                <div className="p-4 rounded-lg bg-muted/20 border border-border">
-                  <h4 className="font-semibold mb-3 flex items-center gap-2">
+                <div className="p-3 sm:p-4 rounded-lg bg-muted/20 border border-border">
+                  <h4 className="font-semibold mb-2 sm:mb-3 flex items-center gap-2 text-sm sm:text-base">
                     <Banknote size={18} />
                     سجل التسديدات
                   </h4>
                   <div className="space-y-2 text-sm">
                     {selectedSale.payments.map((p) => (
-                      <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 pb-2 last:border-0">
-                        <span className="text-muted-foreground">{String(p.date).replace('T', ' ').slice(0, 16)}</span>
-                        <span className="font-semibold text-success">{p.amount} د.أ</span>
+                      <div key={p.id} className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between border-b border-border/40 pb-2 last:border-0">
+                        <span className="text-muted-foreground text-xs sm:text-sm">{String(p.date).replace('T', ' ').slice(0, 16)}</span>
+                        <span className="font-semibold text-success tabular-nums">{p.amount} د.أ</span>
                         {p.dueAfterPayment ? (
-                          <span className="text-xs text-amber-700 dark:text-amber-400 w-full sm:w-auto">
+                          <span className="text-xs text-muted-foreground sm:w-full">
                             استحقاق بعدها: {String(p.dueAfterPayment).slice(0, 10)}
                           </span>
                         ) : null}
@@ -3029,25 +3095,25 @@ export default function Sales() {
                 </div>
               )}
 
-              {/* Add Payment Section */}
+              {/* Add Payment Section — suspended */}
               {selectedSale.status === "suspended" && (
-                <div className="p-4 rounded-lg bg-amber-500/5 border border-amber-500/25">
-                  <h4 className="font-semibold mb-3 flex items-center gap-2">
+                <div className="p-3 sm:p-4 rounded-lg bg-muted/20 border border-border">
+                  <h4 className="font-semibold mb-2 sm:mb-3 flex items-center gap-2 text-sm sm:text-base">
                     <AlertCircle size={18} />
                     فاتورة معلقة
                   </h4>
                   <p className="text-sm text-muted-foreground mb-3">
                     يمكنك إتمام الفاتورة باختيار طريقة الدفع وتسجيل المبلغ المدفوع، أو إلغاء الفاتورة لإرجاع المنتجات إلى المستودع.
                   </p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button onClick={openCompleteSuspendedDialog} className="gap-2">
+                  <div className="flex flex-col sm:flex-row flex-wrap gap-2">
+                    <Button onClick={openCompleteSuspendedDialog} className="gap-2 w-full sm:w-auto">
                       <Check size={16} />
                       إتمام الفاتورة
                     </Button>
                     {canCancelSuspended && (
                       <Button
                         variant="outline"
-                        className="gap-2 text-destructive border-destructive/30 hover:bg-destructive/10"
+                        className="gap-2 w-full sm:w-auto text-destructive border-destructive/30 hover:bg-destructive/10"
                         onClick={() => handleCancelSuspendedSale(selectedSale)}
                         disabled={cancelSuspendedMutation.isPending}
                       >
@@ -3060,13 +3126,13 @@ export default function Sales() {
               )}
 
               {selectedSale.remainingAmount > 0 && selectedSale.status !== "suspended" && (
-                <div className="p-4 rounded-lg bg-warning/5 border border-warning/20">
-                  <h4 className="font-semibold mb-3 flex items-center gap-2">
+                <div className="p-3 sm:p-4 rounded-lg bg-muted/20 border border-border">
+                  <h4 className="font-semibold mb-2 sm:mb-3 flex items-center gap-2 text-sm sm:text-base">
                     <Banknote size={18} />
                     تسجيل دفعة جديدة
                   </h4>
                   <div className="space-y-3">
-                    <div className="flex gap-3">
+                    <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
                       <Input
                         type="number"
                         min={0}
@@ -3078,6 +3144,7 @@ export default function Sales() {
                       />
                       <Button 
                         onClick={handleAddPayment}
+                        className="w-full sm:w-auto shrink-0"
                         disabled={
                           !newPaymentAmount ||
                           parseFloat(newPaymentAmount) <= 0 ||
@@ -3105,8 +3172,7 @@ export default function Sales() {
                   </div>
                 </div>
               )}
-              </div>
-            </ScrollArea>
+            </div>
           )}
         </DialogContent>
       </Dialog>

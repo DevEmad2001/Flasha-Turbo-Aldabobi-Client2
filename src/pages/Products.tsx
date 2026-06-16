@@ -10,6 +10,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { translations } from "@/lib/translations";
 import { extractProductNameFromOcr } from "@/lib/ocrProductName";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -79,6 +80,92 @@ const getStableDefaultImage = (seed: string): string => {
   );
   return defaultProductImages[hash % defaultProductImages.length];
 };
+
+type ProductPricingValues = {
+  cost: string;
+  minSellPrice: string;
+  price: string;
+  stock: string;
+  minStock: string;
+};
+
+function ProductPricingFields({
+  values,
+  onChange,
+  clampNonNegative,
+}: {
+  values: ProductPricingValues;
+  onChange: (patch: Partial<ProductPricingValues>) => void;
+  clampNonNegative: (val: string, isInt?: boolean) => string;
+}) {
+  return (
+    <div className="border border-border rounded-lg p-3 space-y-3 bg-muted/20">
+      <p className="text-xs font-semibold text-muted-foreground">التسعير والمخزون</p>
+      <div className="grid grid-cols-3 gap-2">
+        <div>
+          <Label className="text-xs">سعر التكلفة</Label>
+          <Input
+            type="number"
+            min={0}
+            step="0.01"
+            value={values.cost}
+            onChange={(e) => onChange({ cost: clampNonNegative(e.target.value) })}
+            placeholder="0.00"
+            className="h-8 text-sm"
+          />
+        </div>
+        <div>
+          <Label className="text-xs">الحد الأدنى للبيع</Label>
+          <Input
+            type="number"
+            min={0}
+            step="0.01"
+            value={values.minSellPrice}
+            onChange={(e) => onChange({ minSellPrice: clampNonNegative(e.target.value) })}
+            placeholder="0.00"
+            className="h-8 text-sm"
+          />
+        </div>
+        <div>
+          <Label className="text-xs">سعر البيع *</Label>
+          <Input
+            type="number"
+            min={0}
+            step="0.01"
+            value={values.price}
+            onChange={(e) => onChange({ price: clampNonNegative(e.target.value) })}
+            placeholder="0.00"
+            className="h-8 text-sm"
+          />
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <Label className="text-xs">الكمية</Label>
+          <Input
+            type="number"
+            min={0}
+            value={values.stock}
+            onChange={(e) => onChange({ stock: clampNonNegative(e.target.value, true) })}
+            placeholder="0"
+            className="h-8 text-sm"
+          />
+        </div>
+        <div>
+          <Label className="text-xs">الحد الأدنى للمخزون</Label>
+          <Input
+            type="number"
+            min={0}
+            value={values.minStock}
+            onChange={(e) => onChange({ minStock: clampNonNegative(e.target.value, true) })}
+            placeholder="0"
+            className="h-8 text-sm"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function Products() {
   const { language } = useLanguage();
@@ -150,6 +237,8 @@ export default function Products() {
   const [newCategoryName, setNewCategoryName] = useState("");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  const isMobile = useIsMobile();
+  const displayViewMode = isMobile ? 'cards' : viewMode;
 
   // File input refs
   const addImageInputRef = useRef<HTMLInputElement>(null);
@@ -837,22 +926,24 @@ export default function Products() {
         <div className="absolute bottom-20 left-10 w-80 h-80 bg-accent/5 rounded-full blur-3xl animate-pulse animation-delay-200" />
       </div>
       
-      <div className="space-y-6 animate-fade-in">
+      <div className="space-y-4 sm:space-y-6 animate-fade-in">
         {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="p-4 rounded-2xl bg-gradient-to-br from-blue-500 to-blue-400 shadow-lg relative group">
-              <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-white/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-              <Package size={28} className="text-white relative z-10" />
-              <div className="absolute -inset-1 rounded-2xl bg-gradient-to-br from-blue-500 to-blue-400 opacity-30 blur-lg -z-10" />
+        <div className="mobile-page-header">
+          <div className="mobile-page-header-row">
+            <div className="mobile-page-header-brand">
+              <div className="mobile-page-icon group bg-gradient-to-br from-blue-500 to-blue-400">
+                <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-white/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+                <Package size={22} className="text-white relative z-10 sm:hidden" />
+                <Package size={28} className="text-white relative z-10 hidden sm:block" />
+                <div className="absolute -inset-1 rounded-2xl bg-gradient-to-br from-blue-500 to-blue-400 opacity-30 blur-lg -z-10" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-foreground animate-slide-in-right">المنتجات</h1>
+                <p className="text-xs sm:text-sm text-muted-foreground mt-0.5 sm:mt-1 animate-slide-in-right animation-delay-100">إدارة منتجات المستودع ({products.length} منتج)</p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-3xl font-bold text-foreground animate-slide-in-right">المنتجات</h1>
-              <p className="text-muted-foreground mt-1 animate-slide-in-right animation-delay-100">إدارة منتجات المستودع ({products.length} منتج)</p>
-            </div>
-          </div>
         
-        <div className="flex flex-wrap gap-2">
+        <div className="mobile-toolbar">
           {/* Unified Export Button */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -874,8 +965,8 @@ export default function Products() {
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* View Toggle */}
-          <div className="flex border border-border rounded-lg overflow-hidden">
+          {/* View Toggle — desktop only; mobile always uses cards */}
+          <div className="hidden sm:flex border border-border rounded-lg overflow-hidden col-span-2 sm:col-span-1">
             <Button
               variant={viewMode === 'cards' ? 'default' : 'ghost'}
               size="sm"
@@ -941,7 +1032,7 @@ export default function Products() {
           {canCreateProducts && (
             <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
               <DialogTrigger asChild>
-                <Button className="gap-2">
+                <Button className="gap-2 col-span-2 sm:col-span-1 w-full sm:w-auto">
                   <Plus size={20} />
                   إضافة منتج
                 </Button>
@@ -1013,72 +1104,17 @@ export default function Products() {
                     </Select>
                   </div>
                 </div>
-                {/* === 5 Pricing & Inventory Fields === */}
-                <div className="border border-border rounded-lg p-3 space-y-3 bg-muted/20">
-                  <p className="text-xs font-semibold text-muted-foreground">التسعير والمخزون</p>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div>
-                      <Label className="text-xs">سعر التكلفة</Label>
-                      <Input 
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={newProduct.cost}
-                        onChange={(e) => setNewProduct({...newProduct, cost: clampNonNegative(e.target.value)})}
-                        placeholder="0.00"
-                        className="h-8 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <Label className="text-xs">الحد الأدنى للبيع</Label>
-                      <Input 
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={newProduct.minSellPrice}
-                        onChange={(e) => setNewProduct({...newProduct, minSellPrice: clampNonNegative(e.target.value)})}
-                        placeholder="0.00"
-                        className="h-8 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <Label className="text-xs">سعر البيع *</Label>
-                      <Input 
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={newProduct.price}
-                        onChange={(e) => setNewProduct({...newProduct, price: clampNonNegative(e.target.value)})}
-                        placeholder="0.00"
-                        className="h-8 text-sm"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <Label className="text-xs">الكمية</Label>
-                      <Input 
-                        type="number"
-                        min={0}
-                        value={newProduct.stock}
-                        onChange={(e) => setNewProduct({...newProduct, stock: clampNonNegative(e.target.value, true)})}
-                        placeholder="0"
-                        className="h-8 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <Label className="text-xs">الحد الأدنى للمخزون</Label>
-                      <Input 
-                        type="number"
-                        min={0}
-                        value={newProduct.minStock}
-                        onChange={(e) => setNewProduct({...newProduct, minStock: clampNonNegative(e.target.value, true)})}
-                        placeholder="0"
-                        className="h-8 text-sm"
-                      />
-                    </div>
-                  </div>
-                </div>
+                <ProductPricingFields
+                  values={{
+                    cost: newProduct.cost,
+                    minSellPrice: newProduct.minSellPrice,
+                    price: newProduct.price,
+                    stock: newProduct.stock,
+                    minStock: newProduct.minStock,
+                  }}
+                  onChange={(patch) => setNewProduct({ ...newProduct, ...patch })}
+                  clampNonNegative={clampNonNegative}
+                />
                 <div>
                   <Label className="text-xs">{t.barcode[language]}</Label>
                   <div className="flex gap-1.5">
@@ -1193,10 +1229,11 @@ export default function Products() {
           </Dialog>
           )}
         </div>
-      </div>
+          </div>
+        </div>
 
       {/* Filters */}
-      <div className="flex flex-col md:flex-row gap-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:gap-4">
         <div className="relative flex-1">
           <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={20} />
           <Input
@@ -1221,9 +1258,9 @@ export default function Products() {
       </div>
 
       {/* Products View */}
-      {viewMode === 'cards' ? (
+      {displayViewMode === 'cards' ? (
         /* Products Grid */
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6 transition-all duration-300">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3 sm:gap-6 transition-all duration-300">
           {filteredProducts.map((product) => (
             <div key={product.id} className="glass-card rounded-xl overflow-hidden group">
               <div className="relative h-48 overflow-hidden bg-muted">
@@ -1493,40 +1530,40 @@ export default function Products() {
 
       {/* Edit Product Dialog */}
       <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>تعديل المنتج</DialogTitle>
+        <DialogContent className="max-w-sm max-h-[85vh] overflow-y-auto">
+          <DialogHeader className="pb-2">
+            <DialogTitle className="text-base">تعديل المنتج</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4 mt-4">
+          <div className="space-y-3">
             <div>
-              <Label>اسم المنتج *</Label>
-              <div className="flex gap-2">
+              <Label className="text-xs">اسم المنتج *</Label>
+              <div className="flex gap-1.5">
                 <Input 
                   value={editProduct.name}
                   onChange={(e) => setEditProduct({...editProduct, name: e.target.value})}
                   placeholder="اسم المنتج"
-                  className="flex-1"
+                  className="h-8 text-sm flex-1"
                   dir="auto"
                 />
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="shrink-0"
+                  className="shrink-0 h-8 px-2"
                   title={isRTL ? "قراءة الاسم بالكاميرا" : "Read name with camera"}
                   onClick={() => setNameOcrTarget("edit")}
                 >
-                  <Camera size={14} />
+                  <Camera size={12} />
                 </Button>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="shrink-0"
+                  className="shrink-0 h-8 px-2"
                   title={isRTL ? "قراءة الاسم من صورة" : "Read name from image"}
                   onClick={() => editNameImageRef.current?.click()}
                 >
-                  <Type size={14} />
+                  <Type size={12} />
                 </Button>
                 <input
                   ref={editNameImageRef}
@@ -1543,12 +1580,12 @@ export default function Products() {
               </div>
             </div>
             <div>
-              <Label>الفئة *</Label>
+              <Label className="text-xs">الفئة *</Label>
               <Select 
                 value={editProduct.category}
                 onValueChange={(value) => setEditProduct({...editProduct, category: value})}
               >
-                <SelectTrigger>
+                <SelectTrigger className="h-8 text-sm">
                   <SelectValue placeholder="اختر الفئة" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1558,111 +1595,25 @@ export default function Products() {
                 </SelectContent>
               </Select>
             </div>
-            {/* Edit Pricing Fields */}
-            <div className="border border-border rounded-lg p-3 space-y-3 bg-muted/20">
-              <p className="text-xs font-semibold text-muted-foreground">التسعير والمخزون</p>
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <Label className="text-xs">سعر التكلفة</Label>
-                  <Input 
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={editProduct.cost}
-                    onChange={(e) => setEditProduct({...editProduct, cost: clampNonNegative(e.target.value)})}
-                    placeholder="0"
-                    className="h-9"
-                  />
-                </div>
-                <div>
-                  <Label className="text-xs">الحد الأدنى للبيع</Label>
-                  <Input 
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={editProduct.minSellPrice}
-                    onChange={(e) => setEditProduct({...editProduct, minSellPrice: clampNonNegative(e.target.value)})}
-                    placeholder="0"
-                    className="h-9"
-                  />
-                </div>
-                <div>
-                  <Label className="text-xs">سعر البيع *</Label>
-                  <Input 
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={editProduct.price}
-                    onChange={(e) => setEditProduct({...editProduct, price: clampNonNegative(e.target.value)})}
-                    placeholder="0"
-                    className="h-9"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <Label className="text-xs flex items-center gap-1">
-                    <span>{isRTL ? "الخصم %" : "Discount %"}</span>
-                    {isAdmin && <Badge variant="secondary" className="text-[9px] px-1 py-0 h-4">admin</Badge>}
-                  </Label>
-                  <div className="relative">
-                    <Input 
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={editProduct.discount}
-                      onChange={(e) => setEditProduct({...editProduct, discount: clampNonNegative(e.target.value)})}
-                      placeholder="0"
-                      className="h-9 pe-6"
-                      disabled={!isAdmin}
-                    />
-                    <span className="absolute end-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
-                  </div>
-                </div>
-                <div>
-                  <Label className="text-xs">الكمية</Label>
-                  <Input 
-                    type="number"
-                    min={0}
-                    value={editProduct.stock}
-                    onChange={(e) => setEditProduct({...editProduct, stock: clampNonNegative(e.target.value, true)})}
-                    placeholder="0"
-                    className="h-9"
-                  />
-                </div>
-                <div>
-                  <Label className="text-xs">الحد الأدنى للمخزون</Label>
-                  <Input 
-                    type="number"
-                    min={0}
-                    value={editProduct.minStock}
-                    onChange={(e) => setEditProduct({...editProduct, minStock: clampNonNegative(e.target.value, true)})}
-                    placeholder="0"
-                    className="h-9"
-                  />
-                </div>
-              </div>
-              {(() => {
-                const p = parseFloat(editProduct.price) || 0;
-                const d = parseFloat(editProduct.discount) || 0;
-                if (p <= 0) return null;
-                const finalPrice = d > 0 ? p * (1 - d / 100) : p;
-                return (
-                  <div className="p-2 bg-muted/30 rounded-md text-center">
-                    <p className="text-xs text-muted-foreground">{isRTL ? "السعر النهائي" : "Final price"}</p>
-                    <p className="font-bold text-emerald-600">{finalPrice.toFixed(2)} د.أ</p>
-                  </div>
-                );
-              })()}
-            </div>
+            <ProductPricingFields
+              values={{
+                cost: editProduct.cost,
+                minSellPrice: editProduct.minSellPrice,
+                price: editProduct.price,
+                stock: editProduct.stock,
+                minStock: editProduct.minStock,
+              }}
+              onChange={(patch) => setEditProduct({ ...editProduct, ...patch })}
+              clampNonNegative={clampNonNegative}
+            />
             <div>
-              <Label>{t.barcode[language]}</Label>
-              <div className="flex gap-2">
+              <Label className="text-xs">{t.barcode[language]}</Label>
+              <div className="flex gap-1.5">
                 <Input 
                   value={editProduct.barcode}
                   onChange={(e) => setEditProduct({...editProduct, barcode: e.target.value})}
                   placeholder={isRTL ? "الباركود (أرقام أو نصوص)" : "Barcode (numeric or alphanumeric)"}
-                  className="flex-1"
+                  className="flex-1 h-8 text-sm"
                   dir="ltr"
                 />
                 <Button 
@@ -1670,20 +1621,20 @@ export default function Products() {
                   variant="outline" 
                   size="sm"
                   onClick={handleGenerateEditBarcode}
-                  className="shrink-0 gap-1"
+                  className="shrink-0 h-8 px-2"
                   title={isRTL ? "توليد باركود عشوائي" : "Generate random barcode"}
                 >
-                  <RefreshCw size={14} />
+                  <RefreshCw size={12} />
                 </Button>
                 <Button 
                   type="button" 
                   variant="outline" 
                   size="sm"
                   onClick={() => setScannerTarget("edit")}
-                  className="shrink-0"
+                  className="shrink-0 h-8 px-2"
                   title={isRTL ? "مسح الباركود بالكاميرا" : "Scan barcode with camera"}
                 >
-                  <Camera size={14} />
+                  <Camera size={12} />
                 </Button>
                 <input
                   ref={editBarcodeImageRef}
@@ -1697,10 +1648,10 @@ export default function Products() {
                   variant="outline" 
                   size="sm"
                   onClick={() => editBarcodeImageRef.current?.click()}
-                  className="shrink-0"
+                  className="shrink-0 h-8 px-2"
                   title={isRTL ? "مسح الباركود من الصورة" : "Scan barcode from image"}
                 >
-                  <Scan size={14} />
+                  <Scan size={12} />
                 </Button>
               </div>
             </div>
@@ -1709,61 +1660,55 @@ export default function Products() {
               onChange={(versions) => setEditProduct({...editProduct, versions})}
             />
             <div>
-              <Label>{isRTL ? "صورة المنتج" : "Product Image"}</Label>
-              <div className="space-y-3">
-                <input
-                  ref={editImageInputRef}
-                  type="file"
-                  accept=".jpg,.jpeg,.png,.webp"
-                  onChange={handleEditImageChange}
-                  className="hidden"
-                />
-                <div 
-                  onClick={() => editImageInputRef.current?.click()}
-                  className="border-2 border-dashed border-border rounded-lg p-4 text-center cursor-pointer hover:border-primary/50 hover:bg-muted/30 transition-colors"
-                >
-                  {editImagePreview ? (
-                    <div className="relative">
-                      <img 
-                        src={editImagePreview} 
-                        alt="Preview" 
-                        className="w-full h-32 object-cover rounded-lg"
-                      />
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="icon"
-                        className="absolute top-2 right-2 h-6 w-6"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          clearEditImage();
-                        }}
-                      >
-                        <X size={14} />
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                      <Upload size={24} />
-                      <span className="text-sm">
-                        {isRTL ? "اضغط لاختيار صورة" : "Click to select image"}
-                      </span>
-                      <span className="text-xs">
-                        {isRTL ? `JPG, PNG, WEBP - الحد الأقصى ${MAX_UPLOAD_SIZE_MB}MB` : `JPG, PNG, WEBP - Max ${MAX_UPLOAD_SIZE_MB}MB`}
-                      </span>
-                    </div>
-                  )}
-                </div>
+              <Label className="text-xs">{isRTL ? "الصورة" : "Image"}</Label>
+              <input
+                ref={editImageInputRef}
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp"
+                onChange={handleEditImageChange}
+                className="hidden"
+              />
+              <div 
+                onClick={() => editImageInputRef.current?.click()}
+                className="border border-dashed border-border rounded-md p-2 text-center cursor-pointer hover:border-primary/50 hover:bg-muted/30 transition-colors"
+              >
+                {editImagePreview ? (
+                  <div className="relative">
+                    <img 
+                      src={editImagePreview} 
+                      alt="Preview" 
+                      className="w-full h-20 object-cover rounded"
+                    />
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="icon"
+                      className="absolute top-1 right-1 h-5 w-5"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        clearEditImage();
+                      }}
+                    >
+                      <X size={10} />
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-center gap-2 text-muted-foreground py-2">
+                    <Upload size={16} />
+                    <span className="text-xs">{isRTL ? "اختر صورة" : "Select image"}</span>
+                    <span className="text-[11px]">{isRTL ? `الحد الأقصى ${MAX_UPLOAD_SIZE_MB}MB` : `Max ${MAX_UPLOAD_SIZE_MB}MB`}</span>
+                  </div>
+                )}
               </div>
             </div>
             <Button 
               onClick={handleEditProduct} 
-              className="w-full"
+              className="w-full h-8"
               disabled={updateMutation.isPending}
             >
               {updateMutation.isPending ? (
                 <>
-                  <Loader2 className="ml-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="ml-1 h-3 w-3 animate-spin" />
                   جاري التعديل...
                 </>
               ) : (

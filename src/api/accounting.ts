@@ -96,6 +96,9 @@ export interface AdminFinancial {
   adminExternalPurchasePayable?: number;
   adminExternalSales: number;
   adminCustomerDebts: number;
+  lostItemsValue?: number;
+  damageValue?: number;
+  lossesValue?: number;
 }
 
 export interface EmployeeFinancial {
@@ -116,6 +119,12 @@ export interface EmployeeFinancial {
   totalSales: number;
   totalCosts: number;
   warehouseValue: number;
+  /** قيمة المفقودات على جرد الموظف (تكلفة × كمية) */
+  lostItemsValue?: number;
+  /** قيمة الإتلاف من مستودع الموظف (تكلفة) */
+  damageValue?: number;
+  /** المفقودات + الإتلاف — تُخصم من الربح */
+  lossesValue?: number;
 }
 
 export interface DashboardInventoryItem {
@@ -171,6 +180,10 @@ export interface AccountingOverview {
   totalInventoryCost: number;
   /** قيمة المفقودات (تكلفة) — للعرض والشفافية */
   lostItemsValue?: number;
+  /** قيمة الإتلاف (تكلفة) */
+  damageValue?: number;
+  /** المفقودات + الإتلاف — تُخصم من صافي الربح */
+  lossesValue?: number;
   totalExpenses: number;
   totalReturns: number;
   /** صافي الربح بعد المرتجعات والمصروفات (أدمن + موظفين) */

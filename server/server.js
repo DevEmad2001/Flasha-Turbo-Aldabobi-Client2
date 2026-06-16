@@ -3520,7 +3520,8 @@ app.get('/employees/:id/available-products', (req, res) => {
   const regularSql = `
     SELECT
       p.*,
-      ew.quantity as availableStock
+      ew.quantity as availableStock,
+      COALESCE(ew.cost, p.cost) as warehouseCost
     FROM employee_warehouses ew
     JOIN products p ON CAST(p.id AS ${SQL_CAST_TEXT}) = CAST(ew.productId AS ${SQL_CAST_TEXT})
     WHERE CAST(ew.employeeId AS ${SQL_CAST_TEXT}) = CAST(? AS ${SQL_CAST_TEXT})
@@ -3535,6 +3536,7 @@ app.get('/employees/:id/available-products', (req, res) => {
       ...product,
       id: String(product.id),
       availableStock: Number(product.availableStock) || 0,
+      cost: Number(product.warehouseCost ?? product.cost) || 0,
     }));
 
     const extSql = `
@@ -6241,6 +6243,13 @@ app.get('/accounting/dashboard', (req, res) => {
             const extPurchCompletedSql = `SELECT SUM(ep.totalCost) as total FROM external_purchases ep WHERE ep.employeeId = ? AND ep.status = 'مكتمل' AND ${extPurchDateFilter.filter}`;
             const receivablesSql = `SELECT COALESCE(SUM(remainingAmount), 0) as val FROM sales WHERE employeeId = ? AND COALESCE(remainingAmount, 0) > 0 ${statusFilterNoAlias} AND (${salesDateFilterNoAlias.filter})`;
             const warehouseSql = `SELECT SUM(ew.quantity * COALESCE(ew.cost, p.cost)) as val FROM employee_warehouses ew LEFT JOIN products p ON CAST(p.id AS TEXT) = CAST(ew.productId AS TEXT) WHERE ew.employeeId = ? AND ew.quantity > 0`;
+            const lostItemsSql = `SELECT COALESCE(SUM(quantity * COALESCE(costPrice, 0)), 0) as val FROM lost_items WHERE CAST(employeeId AS TEXT) = CAST(? AS TEXT) AND COALESCE(status, 'missing') = 'missing'`;
+            const employeeDamageSql = `
+              SELECT COALESCE(SUM(COALESCE(dr.total, dr.quantity * dr.unitPrice, 0)), 0) as val
+              FROM damage_records dr
+              LEFT JOIN returns r ON dr.sourceType = ? AND CAST(dr.sourceId AS TEXT) = CAST(r.id AS TEXT)
+              WHERE (dr.sourceType = ? AND CAST(dr.sourceId AS TEXT) = CAST(? AS TEXT))
+                 OR (dr.sourceType = ? AND CAST(r.employeeId AS TEXT) = CAST(? AS TEXT))`;
             const transfersReceivedSql = `SELECT SUM(ti.quantity * COALESCE(p.cost, 0)) as val FROM transfer_items ti LEFT JOIN products p ON CAST(p.id AS TEXT) = CAST(ti.productId AS TEXT) AND CAST(ti.productId AS TEXT) NOT LIKE 'ext:%' JOIN transfers t ON t.id = ti.transferId WHERE t.toEmployeeId = ? AND t.status = 'مكتمل' AND ${transferDateFilter.filter}`;
             const withdrawalCostSql = `SELECT SUM(wi.quantity * COALESCE(p.cost, 0)) as val FROM withdrawal_items wi JOIN withdrawals w ON w.id = wi.withdrawalId JOIN products p ON CAST(p.id AS TEXT) = CAST(wi.productId AS TEXT) AND CAST(wi.productId AS TEXT) NOT LIKE 'ext:%' WHERE w.employeeId = ? AND COALESCE(w.status, '') != 'مرفوض' AND ${withdrawalDateFilter.filter}`;
             const salesFromTransfersSql = `SELECT COALESCE(SUM(si.quantity * si.price), 0) as val FROM sale_items si JOIN sales s ON si.saleId = s.id WHERE s.employeeId = ? AND ${salesDateFilter.filter} ${statusFilter} AND EXISTS (SELECT 1 FROM transfer_items ti JOIN transfers t ON t.id = ti.transferId WHERE t.toEmployeeId = s.employeeId AND ti.productId = si.productId AND t.status = 'مكتمل')`;
@@ -6264,10 +6273,12 @@ app.get('/accounting/dashboard', (req, res) => {
               run(extPurchCompletedSql, pExtCompl),
               run(receivablesSql, pRec),
               run(warehouseSql, [eid]),
+              run(lostItemsSql, [eid]),
+              run(employeeDamageSql, [DAMAGE_SOURCE_RETURN, DAMAGE_SOURCE_EMPLOYEE, eid, DAMAGE_SOURCE_RETURN, eid]),
               run(transfersReceivedSql, pTrans),
               run(withdrawalCostSql, pWith),
               run(salesFromTransfersSql, pSales)
-            ]).then(([sales, saleItems, saleItemsExt, expenses, returns, extPurch, extCompl, recRows, whRows, transRows, withRows, sftRows]) => {
+            ]).then(([sales, saleItems, saleItemsExt, expenses, returns, extPurch, extCompl, recRows, whRows, lostRows, damageRows, transRows, withRows, sftRows]) => {
               const grossSales = (sales || []).reduce((s, r) => s + (r.total || 0), 0);
               const cogsRegular = (saleItems || []).reduce((s, r) => s + (r.quantity * (r.cost || 0)), 0);
               const cogsExt = (saleItemsExt || []).reduce((s, r) => s + (r.quantity * (r.cost || 0)), 0);
@@ -6282,12 +6293,15 @@ app.get('/accounting/dashboard', (req, res) => {
               const salesFromTransfersVal = Number(sftRows[0]?.val) || 0;
               const externalSalesVal = (saleItemsExt || []).reduce((s, r) => s + (r.quantity * (r.price || 0)), 0);
               const warehouseValue = Number(whRows[0]?.val) || 0;
+              const lostItemsValue = Math.round((Number(lostRows[0]?.val) || 0) * 100) / 100;
+              const damageValue = Math.round((Number(damageRows[0]?.val) || 0) * 100) / 100;
+              const lossesValue = Math.round((lostItemsValue + damageValue) * 100) / 100;
               return {
                 id: eid,
                 name: emp.name,
                 role: emp.role || '',
                 expenses: expTotal,
-                profit,
+                profit: Math.round((profit - lossesValue) * 100) / 100,
                 returnsValue: returnsSaleVal,
                 transfersReceived: Number(transRows[0]?.val) || 0,
                 salesFromTransfers: salesFromTransfersVal,
@@ -6298,7 +6312,10 @@ app.get('/accounting/dashboard', (req, res) => {
                 totalSales,
                 // يبقى للموظف "تكلفة المخزون الحالية" (ليس تراكمي الإضافات) — المطلب الأساسي كان مؤشر الأدمن
                 totalCosts: warehouseValue,
-                warehouseValue
+                warehouseValue,
+                lostItemsValue,
+                damageValue,
+                lossesValue,
               };
             });
           });
@@ -6529,15 +6546,48 @@ app.get('/accounting/dashboard', (req, res) => {
 
                   const staffNetProfit = employeesData.reduce((sum, e) => sum + e.profit, 0);
                   const adminNetProfit = Number(adminData.adminProfit) || 0;
-                  const totalNetProfit = adminNetProfit + staffNetProfit;
 
-                  const lostItemsPromise = run(`SELECT COALESCE(SUM(quantity * costPrice), 0) as val FROM lost_items WHERE COALESCE(status, 'missing') = 'missing'`);
+                  const lostItemsPromise = run(
+                    `SELECT COALESCE(SUM(quantity * COALESCE(costPrice, 0)), 0) as val FROM lost_items WHERE COALESCE(status, 'missing') = 'missing'`
+                  );
+                  const damagePromise = run(
+                    `SELECT COALESCE(SUM(COALESCE(total, quantity * unitPrice, 0)), 0) as val FROM damage_records`
+                  );
+                  const adminLostPromise = run(
+                    `SELECT COALESCE(SUM(quantity * COALESCE(costPrice, 0)), 0) as val
+                     FROM lost_items
+                     WHERE COALESCE(status, 'missing') = 'missing'
+                       AND (
+                         NULLIF(TRIM(employeeId), '') IS NULL
+                         OR TRIM(COALESCE(employeeName, '')) IN ('المخزون الرئيسي', 'Main stock')
+                       )`
+                  );
+                  const adminDamagePromise = run(
+                    `SELECT COALESCE(SUM(COALESCE(total, quantity * unitPrice, 0)), 0) as val
+                     FROM damage_records WHERE sourceType = ?`,
+                    [DAMAGE_SOURCE_PRODUCT]
+                  );
 
-                  lostItemsPromise.then((lostRows) => {
+                  Promise.all([lostItemsPromise, damagePromise, adminLostPromise, adminDamagePromise]).then(
+                    ([lostRows, damageRows, adminLostRows, adminAdminDamageRows]) => {
                   const lostItemsValue = Math.round((Number(lostRows[0]?.val) || 0) * 100) / 100;
+                  const damageValue = Math.round((Number(damageRows[0]?.val) || 0) * 100) / 100;
+                  const lossesValue = Math.round((lostItemsValue + damageValue) * 100) / 100;
+                  const adminLostItemsValue = Math.round((Number(adminLostRows[0]?.val) || 0) * 100) / 100;
+                  const adminDamageValue = Math.round((Number(adminAdminDamageRows[0]?.val) || 0) * 100) / 100;
+                  const adminLossesValue = Math.round((adminLostItemsValue + adminDamageValue) * 100) / 100;
+                  const totalNetProfit =
+                    Math.round((adminNetProfit - adminLossesValue + staffNetProfit) * 100) / 100;
 
                   res.json({
-                    admin: { ...adminData, ledger: adminLedger },
+                    admin: {
+                      ...adminData,
+                      adminProfit: Math.round((adminNetProfit - adminLossesValue) * 100) / 100,
+                      lostItemsValue: adminLostItemsValue,
+                      damageValue: adminDamageValue,
+                      lossesValue: adminLossesValue,
+                      ledger: adminLedger,
+                    },
                     employees: employeesOut,
                     inventory,
                     overview: {
@@ -6546,6 +6596,8 @@ app.get('/accounting/dashboard', (req, res) => {
                       totalProductCosts: adminData.purchaseCosts,
                       totalInventoryCost: inventoryCostTotal,
                       lostItemsValue,
+                      damageValue,
+                      lossesValue,
                       totalExpenses: overviewExpenses,
                       totalReturns: overviewReturns,
                       totalNetProfit,
@@ -6607,11 +6659,85 @@ const resolveLostItemSeller = (item, body, cb) => {
   cb(new Error('لا يوجد بائع مرتبط بهذا العنصر — اختر البائع يدوياً'));
 };
 
+/** سعر التكلفة/البيع عند تسجيل مفقود — من مستودع الموظف (جرد) أو المخزون الرئيسي للأدمن */
+const resolveLostItemPricing = ({ employeeId, productId, fromMainStock, fallbackName }, cb) => {
+  const pid = String(productId || '').trim();
+  const fallback = String(fallbackName || '').trim();
+
+  if (pid.toLowerCase().startsWith('ext:')) {
+    if (fromMainStock) return cb(new Error('لا يمكن تسجيل منتج خارجي من المخزون الرئيسي'));
+    const extId = pid.replace(/^ext:/i, '').trim();
+    db.get(
+      `SELECT ew.cost AS warehouseCost, ew.priceMid AS warehousePriceMid,
+              ep.productName, ep.priceMin, ep.priceMid
+       FROM employee_warehouses ew
+       LEFT JOIN external_purchases ep ON CAST(ep.id AS TEXT) = CAST(? AS TEXT)
+       WHERE CAST(ew.employeeId AS TEXT) = CAST(? AS TEXT)
+         AND CAST(ew.productId AS TEXT) = CAST(? AS TEXT)`,
+      [extId, String(employeeId), pid],
+      (err, row) => {
+        if (err) return cb(err);
+        if (!row) return cb(new Error('المنتج غير موجود في مستودع البائع'));
+        const costPrice = Number(row.warehouseCost ?? row.priceMin) || 0;
+        const salePrice = Number(row.warehousePriceMid ?? row.priceMid) || costPrice;
+        cb(null, {
+          name: row.productName || fallback,
+          costPrice,
+          salePrice,
+        });
+      }
+    );
+    return;
+  }
+
+  if (fromMainStock) {
+    db.get(
+      'SELECT name, cost, price FROM products WHERE CAST(id AS TEXT) = CAST(? AS TEXT)',
+      [pid],
+      (err, row) => {
+        if (err) return cb(err);
+        if (!row) return cb(new Error('المنتج غير موجود'));
+        const costPrice = Number(row.cost) || 0;
+        cb(null, {
+          name: row.name || fallback,
+          costPrice,
+          salePrice: Number(row.price) || costPrice,
+        });
+      }
+    );
+    return;
+  }
+
+  db.get(
+    `SELECT p.name, p.cost AS productCost, p.price AS productPrice,
+            COALESCE(ew.cost, p.cost) AS costPrice
+     FROM employee_warehouses ew
+     JOIN products p ON CAST(p.id AS TEXT) = CAST(ew.productId AS TEXT)
+     WHERE CAST(ew.employeeId AS TEXT) = CAST(? AS TEXT)
+       AND CAST(ew.productId AS TEXT) = CAST(? AS TEXT)`,
+    [String(employeeId), pid],
+    (err, row) => {
+      if (err) return cb(err);
+      if (!row) return cb(new Error('المنتج غير موجود في مستودع البائع'));
+      const costPrice = Number(row.costPrice) || 0;
+      cb(null, {
+        name: row.name || fallback,
+        costPrice,
+        salePrice: Number(row.productPrice) || costPrice,
+      });
+    }
+  );
+};
+
 // Lost Items CRUD Endpoints
 app.get('/lost-items', (req, res) => {
   const sql = `
     SELECT li.*,
-      COALESCE(NULLIF(TRIM(li.employeeId), ''), CAST(e.id AS TEXT)) AS employeeId,
+      CASE
+        WHEN NULLIF(TRIM(li.employeeId), '') IS NOT NULL THEN TRIM(li.employeeId)
+        WHEN TRIM(COALESCE(li.employeeName, '')) IN ('المخزون الرئيسي', 'Main stock') THEN NULL
+        ELSE CAST(e.id AS TEXT)
+      END AS employeeId,
       COALESCE(NULLIF(TRIM(li.employeeName), ''), e.name) AS employeeName
     FROM lost_items li
     LEFT JOIN employees e ON TRIM(e.name) = TRIM(li.createdBy)
@@ -6635,24 +6761,23 @@ app.post('/lost-items', (req, res) => {
   const { productId, productName, quantity, dateLost, notes, createdBy, employeeId, employeeName, mainStock } = req.body;
   const qty = Math.abs(Number(quantity) || 1);
   const fromMainStock = Boolean(mainStock);
-  const empId = String(employeeId || '').trim();
+  const empId = fromMainStock ? '' : String(employeeId || '').trim();
 
   if (!fromMainStock && !empId) return res.status(400).json({ error: 'معرّف البائع (الموظف) مطلوب' });
   if (!productId) return res.status(400).json({ error: 'معرّف المنتج مطلوب' });
   if (qty <= 0) return res.status(400).json({ error: 'الكمية يجب أن تكون أكبر من صفر' });
-  if (fromMainStock && String(productId).toLowerCase().startsWith('ext:')) {
-    return res.status(400).json({ error: 'لا يمكن تسجيل منتج خارجي من المخزون الرئيسي' });
-  }
 
   const createdAt = new Date().toISOString();
   const pid = String(productId);
+  const storedEmpId = fromMainStock ? null : empId;
+  const storedEmpName = fromMainStock ? 'المخزون الرئيسي' : (employeeName || null);
 
   const insertLostItem = (resolvedName, costPrice, salePrice) => {
     const sql = `INSERT INTO lost_items (productId, productName, quantity, dateLost, notes, createdBy, createdAt, employeeId, employeeName, costPrice, salePrice, status)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'missing')`;
     db.run(
       sql,
-      [pid, resolvedName || productName, qty, dateLost, notes, createdBy, createdAt, empId, employeeName || null, costPrice, salePrice],
+      [pid, resolvedName || productName, qty, dateLost, notes, createdBy, createdAt, storedEmpId, storedEmpName, costPrice, salePrice],
       function (err) {
         if (err) {
           db.run('ROLLBACK');
@@ -6669,8 +6794,8 @@ app.post('/lost-items', (req, res) => {
             notes,
             createdBy,
             createdAt,
-            employeeId: empId,
-            employeeName: employeeName || null,
+            employeeId: storedEmpId || undefined,
+            employeeName: storedEmpName,
             costPrice,
             salePrice,
             status: 'missing',
@@ -6685,53 +6810,27 @@ app.post('/lost-items', (req, res) => {
   db.serialize(() => {
     db.run('BEGIN TRANSACTION');
 
-    if (pid.toLowerCase().startsWith('ext:')) {
-      const extId = pid.replace(/^ext:/i, '').trim();
-      db.get('SELECT productName, cost, priceMid FROM external_purchases WHERE id = ?', [extId], (extErr, extRow) => {
-        if (extErr) {
+    resolveLostItemPricing(
+      { employeeId: empId, productId: pid, fromMainStock, fallbackName: productName },
+      (priceErr, pricing) => {
+        if (priceErr) {
           db.run('ROLLBACK');
-          return res.status(400).json({ error: extErr.message });
+          return res.status(400).json({ error: priceErr.message });
         }
-        const costPrice = Number(extRow?.cost) || 0;
-        const salePrice = Number(extRow?.priceMid) || costPrice;
-        applyEmployeeWarehouseExtDelta(empId, pid, -qty, (dedErr) => {
-          if (dedErr) {
-            db.run('ROLLBACK');
-            return res.status(400).json({ error: dedErr.message });
-          }
-          insertLostItem(extRow?.productName || productName, costPrice, salePrice);
-        });
-      });
-      return;
-    }
 
-    db.get(
-      'SELECT id, name, cost, price FROM products WHERE CAST(id AS TEXT) = CAST(? AS TEXT)',
-      [pid],
-      (err, row) => {
-        if (err) {
-          db.run('ROLLBACK');
-          return res.status(400).json({ error: err.message });
-        }
-        if (!row) {
-          db.run('ROLLBACK');
-          return res.status(400).json({ error: 'المنتج غير موجود' });
-        }
-        const costPrice = Number(row.cost) || 0;
-        const salePrice = Number(row.price) || costPrice;
         const deductStock = fromMainStock
-          ? (cb) => applyMainWarehouseProductSaleDelta(String(row.id), qty, cb)
-          : (cb) => applyEmployeeWarehouseDelta(empId, String(row.id), -qty, cb);
+          ? (cb) => applyMainWarehouseProductSaleDelta(pid, qty, cb)
+          : (cb) =>
+              pid.toLowerCase().startsWith('ext:')
+                ? applyEmployeeWarehouseExtDelta(empId, pid, -qty, cb)
+                : applyEmployeeWarehouseDelta(empId, pid, -qty, cb);
+
         deductStock((dedErr) => {
           if (dedErr) {
             db.run('ROLLBACK');
             return res.status(400).json({ error: dedErr.message });
           }
-          insertLostItem(
-            row.name || productName,
-            costPrice,
-            salePrice
-          );
+          insertLostItem(pricing.name, pricing.costPrice, pricing.salePrice);
         });
       }
     );

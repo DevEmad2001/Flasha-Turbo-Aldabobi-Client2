@@ -309,7 +309,7 @@ const LostItemsPage = () => {
       });
       return;
     }
-    const sellerId = isAdmin ? String(user?.id || "") : String(user?.id || formSellerId);
+    const sellerId = isAdmin ? "" : String(user?.id || formSellerId);
     const seller = employees.find((emp) => String(emp.id) === sellerId);
     createMutation.mutate({
       productId: formProductId,
@@ -318,11 +318,12 @@ const LostItemsPage = () => {
       dateLost: formDateLost || new Date().toISOString().slice(0, 10),
       notes: formNotes,
       createdBy: user?.name || user?.username || "",
-      employeeId: sellerId,
-      employeeName: isAdmin
-        ? t("المخزون الرئيسي", "Main stock")
-        : seller?.name || lockedSellerName || user?.name || "",
-      mainStock: isAdmin,
+      ...(isAdmin
+        ? { mainStock: true }
+        : {
+            employeeId: sellerId,
+            employeeName: seller?.name || lockedSellerName || user?.name || "",
+          }),
     });
   };
 
@@ -495,7 +496,7 @@ const LostItemsPage = () => {
       description={t("تسجيل المفقودات من مستودع البائع مع أسعار التكلفة والبيع", "Track lost items from seller warehouse with cost and sale prices")}
       icon={<SearchX className="h-6 w-6 sm:h-7 sm:w-7" />}
     >
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+      <div className="mobile-stat-grid-3 mb-4 sm:mb-6">
         <div className="stat-card-modern">
           <p className="text-sm text-muted-foreground">
             {t("إجمالي العناصر المفقودة", "Total Lost Items")}
@@ -545,9 +546,10 @@ const LostItemsPage = () => {
             {canCreate && (
             <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
           <DialogTrigger asChild>
-            <Button onClick={resetForm} className="shrink-0 w-full sm:w-auto">
-              <Plus className={cn("h-4 w-4", isRTL ? "ml-2" : "mr-2")} />
-              {t("إضافة عنصر مفقود", "Add Lost Item")}
+            <Button onClick={resetForm} size="sm" className="shrink-0 h-8 px-2.5 text-xs gap-1 sm:h-10 sm:px-4 sm:text-sm sm:gap-2">
+              <Plus className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              <span className="sm:hidden">{t("إضافة", "Add")}</span>
+              <span className="hidden sm:inline">{t("إضافة عنصر مفقود", "Add Lost Item")}</span>
             </Button>
           </DialogTrigger>
           <DialogContent dir={isRTL ? "rtl" : "ltr"} className="sm:max-w-md">

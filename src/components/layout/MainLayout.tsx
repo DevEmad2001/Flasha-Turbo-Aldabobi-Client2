@@ -40,7 +40,7 @@ export function MainLayout({ children }: MainLayoutProps) {
             : (isCollapsed ? "lg:ml-20" : "lg:ml-72")
         )}
       >
-        <div className="app-main-inner w-full max-w-full min-w-0 px-2 py-2 sm:px-6 sm:py-6 lg:px-8 lg:py-8 pt-14 sm:pt-20 lg:pt-8">
+        <div className="app-main-inner w-full max-w-full min-w-0 px-3 py-3 sm:px-6 sm:py-6 lg:px-8 lg:py-8 pt-[3.75rem] sm:pt-20 lg:pt-8 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           {children}
         </div>
       </main>

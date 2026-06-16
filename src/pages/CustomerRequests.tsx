@@ -16,6 +16,7 @@ import {
   CreditCard,
   Wallet,
   Link2,
+  PackageX,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -73,7 +74,7 @@ const STATUS_COLORS: Record<string, string> = {
   مكتمل: "bg-success/10 text-success border-success/20",
 };
 
-type RequestTypeChoice = "warehouse" | "product_request";
+type RequestTypeChoice = "warehouse" | "product_request" | "supply_request";
 
 type WarehouseLineDraft = {
   lineKey: string;
@@ -227,19 +228,29 @@ export default function CustomerRequests() {
     enabled: !!effectiveEmployeeId && (!!preparingRequest || !!approvingRequest),
   });
 
-  useQuery({
-    queryKey: ["employeeWarehouses", "customer-requests", user?.id],
-    queryFn: () => getEmployeeWarehouses(isAdmin ? undefined : user?.id),
-    enabled: !!user?.id,
+  const { data: myEmployeeWarehouses = [] } = useQuery({
+    queryKey: ["employeeWarehouses", "customer-requests-create", user?.id],
+    queryFn: () => getEmployeeWarehouses(user!.id),
+    enabled: !!user?.id && !isAdmin,
   });
 
   const { data: mySellerProducts = [] } = useQuery({
     queryKey: ["seller-available-products", "customer-requests-create", user?.id],
     queryFn: () => getSellerAvailableProducts(String(user!.id)),
-    enabled: !!user?.id,
+    enabled: !!user?.id && !isAdmin,
   });
 
   const myWarehouseProducts = useMemo(() => {
+    if (isAdmin) {
+      return products
+        .filter((p) => (p.stock ?? 0) > 0)
+        .map((p) => ({
+          id: String(p.id),
+          name: p.name,
+          availableStock: p.stock ?? 0,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+    }
     return mySellerProducts
       .filter((sp) => (sp.availableStock ?? 0) > 0)
       .map((sp) => {
@@ -251,7 +262,7 @@ export default function CustomerRequests() {
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name, "ar"));
-  }, [mySellerProducts, products]);
+  }, [isAdmin, mySellerProducts, products]);
 
   const filteredWarehouseProducts = useMemo(() => {
     const q = warehouseProductSearch.trim().toLowerCase();
@@ -260,6 +271,45 @@ export default function CustomerRequests() {
       .filter((p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q))
       .slice(0, 50);
   }, [myWarehouseProducts, warehouseProductSearch]);
+
+  /** منتجات غير متوفرة في مستودع الموظف — سبق التعامل معها (بيع/سحب) ولم يعد رصيدها */
+  const unavailableSupplyProducts = useMemo(() => {
+    const inStockIds = new Set(myWarehouseProducts.map((p) => p.id));
+    if (isAdmin) {
+      return products
+        .filter((p) => (p.stock ?? 0) <= 0)
+        .map((p) => ({
+          id: String(p.id),
+          name: p.name,
+          availableStock: 0,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+    }
+
+    const candidateIds = new Map<string, string>();
+    for (const ew of myEmployeeWarehouses) {
+      for (const p of ew.products ?? []) {
+        const pid = String(p.productId ?? "");
+        if (!pid || pid.startsWith("ext:") || inStockIds.has(pid)) continue;
+        const catalog = products.find((pr) => String(pr.id) === pid);
+        const name =
+          p.nameAr || p.nameEn || p.name || catalog?.name || pid;
+        if (!candidateIds.has(pid)) candidateIds.set(pid, name);
+      }
+    }
+
+    return Array.from(candidateIds.entries())
+      .map(([id, name]) => ({ id, name, availableStock: 0 }))
+      .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+  }, [isAdmin, myWarehouseProducts, myEmployeeWarehouses, products]);
+
+  const filteredSupplyProducts = useMemo(() => {
+    const q = warehouseProductSearch.trim().toLowerCase();
+    if (!q) return unavailableSupplyProducts.slice(0, 50);
+    return unavailableSupplyProducts
+      .filter((p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q))
+      .slice(0, 50);
+  }, [unavailableSupplyProducts, warehouseProductSearch]);
 
   const customerOptions = useMemo(
     () =>
@@ -548,11 +598,13 @@ export default function CustomerRequests() {
     });
   };
 
-  const updateWarehouseLineQty = (lineKey: string, quantity: number) => {
+  const updateWarehouseLineQty = (lineKey: string, quantity: number, unlimited = false) => {
     setWarehouseLines((prev) =>
       prev.map((l) => {
         if (l.lineKey !== lineKey) return l;
-        const qty = Math.max(1, Math.min(quantity, l.availableStock));
+        const qty = unlimited
+          ? Math.max(1, quantity)
+          : Math.max(1, Math.min(quantity, l.availableStock));
         return { ...l, quantity: qty };
       })
     );
@@ -564,7 +616,9 @@ export default function CustomerRequests() {
 
   const handleAddRequest = async () => {
     if (createMutation.isPending) return;
-    if (!selectedCustomerId || !newRequest.customerName.trim()) {
+
+    const needsCustomer = requestType !== "supply_request";
+    if (needsCustomer && (!selectedCustomerId || !newRequest.customerName.trim())) {
       toast({
         title: t("خطأ", "Error"),
         description: t("يرجى اختيار العميل", "Please select a customer"),
@@ -572,13 +626,21 @@ export default function CustomerRequests() {
       });
       return;
     }
+
     let imageUrls: string[] | undefined = undefined;
     if (imageFiles.length > 0) {
       const urls = await Promise.all(imageFiles.map(fileToDataUrl));
       if (urls.length > 0) imageUrls = urls;
     }
 
-    if (requestType === "warehouse") {
+    const customerName =
+      newRequest.customerName.trim() ||
+      (requestType === "supply_request"
+        ? t(`طلب توفير — ${user?.name || user?.username || "موظف"}`, `Supply request — ${user?.name || user?.username || "employee"}`)
+        : "");
+    const customerPhone = newRequest.customerPhone || "";
+
+    if (requestType === "warehouse" || requestType === "supply_request") {
       if (warehouseLines.length === 0) {
         toast({
           title: t("خطأ", "Error"),
@@ -591,17 +653,20 @@ export default function CustomerRequests() {
         .map((l) => `${l.productName} × ${l.quantity}`)
         .join("، ");
       const totalQty = warehouseLines.reduce((sum, l) => sum + l.quantity, 0);
+      const isSupply = requestType === "supply_request";
       createMutation.mutate({
-        customerName: newRequest.customerName,
-        customerPhone: newRequest.customerPhone,
-        productDescription: t(`من مستودع: ${description}`, `From warehouse: ${description}`),
+        customerName,
+        customerPhone,
+        productDescription: isSupply
+          ? t(`طلب توفير: ${description}`, `Supply request: ${description}`)
+          : t(`من مستودع: ${description}`, `From warehouse: ${description}`),
         quantity: totalQty,
         notes: newRequest.notes || undefined,
         imageUrls,
         date: new Date().toLocaleString("ar-JO"),
         status: "معلق",
         requestedBy: user?.name || "Unknown",
-        requestType: "warehouse",
+        requestType: isSupply ? "supply_request" : "warehouse",
         preparedProducts: warehouseLines.map((l) => ({
           productId: l.productId,
           productName: l.productName,
@@ -623,8 +688,8 @@ export default function CustomerRequests() {
       return;
     }
     createMutation.mutate({
-      customerName: newRequest.customerName,
-      customerPhone: newRequest.customerPhone,
+      customerName,
+      customerPhone,
       productDescription: newRequest.productDescription,
       quantity: qty,
       notes: newRequest.notes || undefined,
@@ -871,6 +936,19 @@ export default function CustomerRequests() {
     rejectMutation.mutate({ id: approvingRequest.id, reason });
   };
 
+  const getRequestTypeLabel = (type?: string) => {
+    switch (type) {
+      case "warehouse":
+        return t("من المستودع", "From warehouse");
+      case "supply_request":
+        return t("طلب توفير", "Supply request");
+      case "product_request":
+        return t("طلب بوصف", "Description request");
+      default:
+        return null;
+    }
+  };
+
   const getStatusLabel = (status: string) => {
     switch (status) {
       case "معلق":
@@ -1022,33 +1100,37 @@ export default function CustomerRequests() {
   }
 
   return (
-    <div className="app-page-root space-y-6 animate-fade-in">
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="p-4 rounded-2xl bg-gradient-to-br from-pink-500 to-rose-400 shadow-lg relative group">
-            <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-white/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-            <FileText size={28} className="text-white relative z-10" />
-            <div className="absolute -inset-1 rounded-2xl bg-gradient-to-br from-pink-500 to-rose-400 opacity-30 blur-lg -z-10" />
+    <div className="app-page-root space-y-4 sm:space-y-6 animate-fade-in">
+      <div className="mobile-page-header">
+        <div className="mobile-page-header-row">
+          <div className="mobile-page-header-brand">
+            <div className="mobile-page-icon group bg-gradient-to-br from-pink-500 to-rose-400">
+              <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-white/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+              <FileText size={22} className="text-white relative z-10 sm:hidden" />
+              <FileText size={28} className="text-white relative z-10 hidden sm:block" />
+              <div className="absolute -inset-1 rounded-2xl bg-gradient-to-br from-pink-500 to-rose-400 opacity-30 blur-lg -z-10" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-foreground">
+                {t("طلبات العملاء", "Customer Requests")}
+              </h1>
+              <p className="text-xs sm:text-sm text-muted-foreground mt-0.5 sm:mt-1">
+                {t(
+                  "إدارة طلبات توفير المنتجات للعملاء",
+                  "Manage product sourcing requests for customers"
+                )}
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-3xl font-bold text-foreground">
-              {t("طلبات العملاء", "Customer Requests")}
-            </h1>
-            <p className="text-muted-foreground mt-1">
-              {t(
-                "إدارة طلبات توفير المنتجات للعملاء",
-                "Manage product sourcing requests for customers"
-              )}
-            </p>
-          </div>
-        </div>
 
-        {canCreateRequests && (
-          <Button className="gap-2" onClick={() => setIsTypeChoiceOpen(true)}>
-            <Plus size={20} />
-            {t("طلب جديد", "New Request")}
-          </Button>
-        )}
+          {canCreateRequests && (
+            <Button className="gap-2 w-full sm:w-auto shrink-0" onClick={() => setIsTypeChoiceOpen(true)}>
+              <Plus size={20} />
+              {t("طلب جديد", "New Request")}
+            </Button>
+          )}
+        </div>
+      </div>
 
         {/* Step 1: choose request type */}
         <Dialog open={isTypeChoiceOpen} onOpenChange={setIsTypeChoiceOpen}>
@@ -1069,10 +1151,35 @@ export default function CustomerRequests() {
               >
                 <span className="font-semibold flex items-center gap-2">
                   <Package size={18} />
-                  {t("من مستودعك", "From your warehouse")}
+                  {isAdmin
+                    ? t("من المخزون الرئيسي", "From main warehouse")
+                    : t("من مستودعك", "From your warehouse")}
                 </span>
                 <span className="text-xs text-muted-foreground font-normal">
-                  {t("اختيار عميل ومنتجات من مخزونك", "Select customer and products from your stock")}
+                  {isAdmin
+                    ? t("اختيار عميل ومنتجات من المخزون الرئيسي", "Select customer and products from main stock")
+                    : t("اختيار عميل ومنتجات من مخزونك", "Select customer and products from your stock")}
+                </span>
+              </Button>
+              <Button
+                variant="outline"
+                className="h-auto py-4 flex flex-col items-start gap-1 text-start"
+                onClick={() => {
+                  resetCreateForm();
+                  setRequestType("supply_request");
+                  setIsTypeChoiceOpen(false);
+                  setIsAddDialogOpen(true);
+                }}
+              >
+                <span className="font-semibold flex items-center gap-2">
+                  <PackageX size={18} />
+                  {t("طلب توفير منتج", "Request product supply")}
+                </span>
+                <span className="text-xs text-muted-foreground font-normal">
+                  {t(
+                    "منتجات غير متوفرة في مستودعك — طلب من الإدارة لتوفيرها",
+                    "Out-of-stock products — ask admin to supply them"
+                  )}
                 </span>
               </Button>
               <Button
@@ -1114,13 +1221,21 @@ export default function CustomerRequests() {
                 {editingRequest
                   ? t("تعديل طلب", "Edit Request")
                   : requestType === "warehouse"
-                    ? t("طلب من مستودعك", "Order from your warehouse")
-                    : t("طلب تقديم لمنتج", "Product request submission")}
+                    ? isAdmin
+                      ? t("طلب من المخزون الرئيسي", "Order from main warehouse")
+                      : t("طلب من مستودعك", "Order from your warehouse")
+                    : requestType === "supply_request"
+                      ? t("طلب توفير منتج", "Request product supply")
+                      : t("طلب تقديم لمنتج", "Product request submission")}
               </DialogTitle>
             </DialogHeader>
             <div className="space-y-4 mt-4">
               <div>
-                <Label>{t("العميل", "Customer")}</Label>
+                <Label>
+                  {requestType === "supply_request"
+                    ? t("العميل (اختياري)", "Customer (optional)")
+                    : t("العميل", "Customer")}
+                </Label>
                 {editingRequest ? (
                   <Input value={newRequest.customerName} readOnly className="mt-1 bg-muted" />
                 ) : (
@@ -1144,7 +1259,11 @@ export default function CustomerRequests() {
               {requestType === "warehouse" && !editingRequest && (
                 <>
                   <div>
-                    <Label>{t("منتجات من مستودعك", "Products from your warehouse")}</Label>
+                    <Label>
+                      {isAdmin
+                        ? t("منتجات من المخزون الرئيسي", "Products from main warehouse")
+                        : t("منتجات من مستودعك", "Products from your warehouse")}
+                    </Label>
                     <Input
                       className="mt-1"
                       value={warehouseProductSearch}
@@ -1187,6 +1306,75 @@ export default function CustomerRequests() {
                             value={line.quantity}
                             onChange={(e) =>
                               updateWarehouseLineQty(line.lineKey, parseInt(e.target.value) || 1)
+                            }
+                          />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 shrink-0"
+                            onClick={() => removeWarehouseLine(line.lineKey)}
+                          >
+                            <X size={14} />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {requestType === "supply_request" && !editingRequest && (
+                <>
+                  <p className="text-xs text-muted-foreground rounded-lg border bg-muted/30 p-2">
+                    {t(
+                      "اختر منتجات نفدت من مستودعك (أو من المخزون الرئيسي للأدمن) ليطلب الإدارة توفيرها لك.",
+                      "Pick products out of stock in your warehouse so admin can supply them."
+                    )}
+                  </p>
+                  <div>
+                    <Label>{t("منتجات غير متوفرة", "Unavailable products")}</Label>
+                    <Input
+                      className="mt-1"
+                      value={warehouseProductSearch}
+                      onChange={(e) => setWarehouseProductSearch(e.target.value)}
+                      placeholder={t("ابحث عن منتج...", "Search product...")}
+                    />
+                    <div className="mt-2 max-h-40 overflow-y-auto border rounded-lg divide-y">
+                      {filteredSupplyProducts.length === 0 ? (
+                        <p className="p-3 text-sm text-muted-foreground text-center">
+                          {t("لا منتجات غير متوفرة", "No out-of-stock products")}
+                        </p>
+                      ) : (
+                        filteredSupplyProducts.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className="w-full flex items-center justify-between gap-2 p-2 text-right hover:bg-muted/50 transition-colors"
+                            onClick={() => addWarehouseProduct(p)}
+                          >
+                            <span className="text-sm font-medium truncate">{p.name}</span>
+                            <span className="text-xs text-amber-600 dark:text-amber-400 shrink-0">
+                              {t("غير متوفر", "Out of stock")}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                  {warehouseLines.length > 0 && (
+                    <div className="space-y-2">
+                      <Label>{t("الكميات المطلوبة", "Quantities requested")}</Label>
+                      {warehouseLines.map((line) => (
+                        <div key={line.lineKey} className="flex items-center gap-2 p-2 rounded-lg border">
+                          <span className="flex-1 text-sm font-medium truncate">{line.productName}</span>
+                          <Input
+                            type="number"
+                            min={1}
+                            className="w-20 h-8"
+                            value={line.quantity}
+                            onChange={(e) =>
+                              updateWarehouseLineQty(line.lineKey, parseInt(e.target.value) || 1, true)
                             }
                           />
                           <Button
@@ -1277,8 +1465,9 @@ export default function CustomerRequests() {
                   createMutation.isPending ||
                   updateMutation.isPending ||
                   (!editingRequest &&
-                    (!selectedCustomerId ||
-                      (requestType === "warehouse" && warehouseLines.length === 0) ||
+                    ((requestType !== "supply_request" && !selectedCustomerId) ||
+                      ((requestType === "warehouse" || requestType === "supply_request") &&
+                        warehouseLines.length === 0) ||
                       (requestType === "product_request" &&
                         (!newRequest.productDescription || !newRequest.quantity))))
                 }
@@ -1292,9 +1481,8 @@ export default function CustomerRequests() {
             </div>
           </DialogContent>
         </Dialog>
-      </div>
 
-      <div className="relative max-w-md">
+      <div className="relative w-full max-w-none sm:max-w-md">
         <Search
           className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
           size={20}
@@ -1310,7 +1498,7 @@ export default function CustomerRequests() {
         />
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div className="mobile-stat-grid">
         <div className="stat-card">
           <div className="flex items-center justify-between">
             <div>
@@ -1401,11 +1589,11 @@ export default function CustomerRequests() {
               key={request.id}
               className="glass-card rounded-xl overflow-hidden border border-border/50"
             >
-              <div className="p-4 md:p-5">
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
-                  <div>
+              <div className="p-3 sm:p-4 md:p-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="font-semibold text-lg">{request.id}</h3>
+                      <h3 className="font-semibold text-base sm:text-lg break-all">{request.id}</h3>
                       <Badge
                         variant="outline"
                         className={STATUS_COLORS[request.status] || ""}
@@ -1418,11 +1606,16 @@ export default function CustomerRequests() {
                           {t("فاتورة", "Sale")} #{request.linkedSaleId}
                         </Badge>
                       )}
+                      {getRequestTypeLabel(request.requestType) && (
+                        <Badge variant="outline" className="text-xs">
+                          {getRequestTypeLabel(request.requestType)}
+                        </Badge>
+                      )}
                     </div>
                     <p className="text-sm text-muted-foreground mt-1">{request.date}</p>
                   </div>
 
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="mobile-action-grid">
                     {(canEditRequests || request.requestedBy === user?.name) && (
                       <Button variant="ghost" size="icon" onClick={() => openEditDialog(request)}>
                         <Edit size={16} className="text-muted-foreground hover:text-primary" />
@@ -1437,7 +1630,12 @@ export default function CustomerRequests() {
                         <Trash2 size={16} className="text-destructive" />
                       </Button>
                     )}
-                    {request.status === "معلق" && (canEditRequests || request.requestedBy === user?.name) && (
+                    {request.status === "معلق" &&
+                      (canEditRequests || request.requestedBy === user?.name) &&
+                      (request.requestType === "warehouse" ||
+                        request.requestType === "supply_request" ||
+                        request.requestType === "product_request" ||
+                        !request.requestType) && (
                       <>
                         <Button
                           variant="outline"
@@ -1507,13 +1705,13 @@ export default function CustomerRequests() {
                   </div>
                 </div>
 
-                <div className="p-4 rounded-lg bg-primary/5 border border-primary/10">
-                  <div className="flex items-start justify-between gap-4">
+                <div className="p-3 sm:p-4 rounded-lg bg-primary/5 border border-primary/10">
+                  <div className="mobile-card-meta">
                     <div className="flex-1 min-w-0">
                       <p className="text-sm text-muted-foreground">
                         {t("المنتج المطلوب", "Requested Product")}
                       </p>
-                      <p className="font-medium text-lg mt-1">{request.productDescription}</p>
+                      <p className="font-medium text-base sm:text-lg mt-1 break-words">{request.productDescription}</p>
                       {matchCount > 0 && (
                         <p className="text-xs text-primary mt-1">
                           {t(
@@ -1523,9 +1721,9 @@ export default function CustomerRequests() {
                         </p>
                       )}
                     </div>
-                    <div className="text-left shrink-0">
+                    <div className="shrink-0 rounded-lg bg-primary/10 px-3 py-2 sm:bg-transparent sm:px-0 sm:py-0">
                       <p className="text-sm text-muted-foreground">{t("الكمية", "Quantity")}</p>
-                      <p className="font-bold text-xl text-primary">{request.quantity}</p>
+                      <p className="font-bold text-lg sm:text-xl text-primary">{request.quantity}</p>
                     </div>
                   </div>
 

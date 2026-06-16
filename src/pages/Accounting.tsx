@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import {
   Calculator, TrendingUp, Receipt, CreditCard, ShoppingCart, Warehouse, Package,
   Calendar, Users, User, ChevronDown, ChevronUp, Loader2, AlertCircle,
-  Download, RotateCcw, Hash, Shield,
+  Download, RotateCcw, Hash, Shield, TrendingDown,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -76,7 +76,10 @@ interface UiAccount {
   returns: UiReturn[];
   customerDebts: number;
   warehouseValue: number;
-  /** صافي الربح للفترة (بعد المرتجعات والتكلفة والمصروفات) */
+  lostItemsValue?: number;
+  damageValue?: number;
+  lossesValue?: number;
+  /** صافي الربح للفترة (بعد المرتجعات والتكلفة والمصروفات والمخاسر) */
   netProfit?: number;
 }
 
@@ -263,6 +266,31 @@ function EmployeeDetailCard({
               {isExpanded ? <ChevronUp size={18} className="text-muted-foreground" /> : <ChevronDown size={18} className="text-muted-foreground" />}
             </div>
           </div>
+          <div className="sm:hidden grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-border/40">
+            <div className="rounded-lg bg-green-500/5 px-2 py-1.5 text-center">
+              <p className="text-[9px] text-muted-foreground">{t("المبيعات", "Sales")}</p>
+              <p className="font-bold text-xs text-green-600 dark:text-green-400">{fmt(empTotalSales)}</p>
+            </div>
+            <div className="rounded-lg bg-destructive/5 px-2 py-1.5 text-center">
+              <p className="text-[9px] text-muted-foreground">{t("المصروفات", "Expenses")}</p>
+              <p className="font-bold text-xs text-destructive">{fmt(empTotalExpenses)}</p>
+            </div>
+            <div className="rounded-lg bg-amber-500/5 px-2 py-1.5 text-center">
+              <p className="text-[9px] text-muted-foreground">{t("المرتجعات", "Returns")}</p>
+              <p className="font-bold text-xs text-amber-600 dark:text-amber-400">{fmt(empTotalReturns)}</p>
+            </div>
+            {account.netProfit != null ? (
+              <div className="rounded-lg bg-emerald-500/5 px-2 py-1.5 text-center">
+                <p className="text-[9px] text-muted-foreground">{t("صافي الربح", "Net profit")}</p>
+                <p className="font-bold text-xs text-emerald-600 dark:text-emerald-400">{fmt(account.netProfit)}</p>
+              </div>
+            ) : (
+              <div className="rounded-lg bg-muted/40 px-2 py-1.5 text-center">
+                <p className="text-[9px] text-muted-foreground">{t("ذمم", "Debts")}</p>
+                <p className="font-bold text-xs text-primary">{fmt(account.customerDebts)}</p>
+              </div>
+            )}
+          </div>
         </CardHeader>
       </div>
 
@@ -371,11 +399,17 @@ function EmployeeDetailCard({
             </div>
           </CollapsibleLedgerSection>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-2">
             <SummaryTile label={t("إجمالي المبيعات", "Total sales")} value={empTotalSales} tone="green" currency={currency} />
             <SummaryTile label={t("إجمالي المصروفات", "Total expenses")} value={empTotalExpenses} tone="red" currency={currency} />
             <SummaryTile label={t("إجمالي المرتجعات", "Total returns")} value={empTotalReturns} tone="amber" currency={currency} />
             <SummaryTile label={t("ذمم العملاء", "Debts")} value={account.customerDebts} tone="primary" currency={currency} />
+            <SummaryTile
+              label={t("المخاسر", "Losses")}
+              value={account.lossesValue ?? 0}
+              tone="red"
+              currency={currency}
+            />
             {account.netProfit != null && (
               <SummaryTile label={t("صافي الربح", "Net profit")} value={account.netProfit} tone="green" currency={currency} />
             )}
@@ -464,6 +498,9 @@ export default function Accounting() {
         totalCustomerDebts: Number(e.customerDebts) || 0,
         totalProductCosts: Number(e.totalCosts) || 0,
         totalInventoryCost: Number(e.warehouseValue) || 0,
+        lostItemsValue: Number(e.lostItemsValue) || 0,
+        damageValue: Number(e.damageValue) || 0,
+        lossesValue: Number(e.lossesValue) || 0,
         totalExpenses: Number(e.expenses) || 0,
         totalReturns: Number(e.returnsValue) || 0,
         totalNetProfit: e.profit != null ? Number(e.profit) || 0 : undefined,
@@ -494,6 +531,8 @@ export default function Accounting() {
         totalProductCosts: purchaseCosts,
         totalInventoryCost: invCost,
         lostItemsValue: Number(data?.overview?.lostItemsValue) || 0,
+        damageValue: Number(data?.overview?.damageValue) || 0,
+        lossesValue: Number(data?.overview?.lossesValue) || 0,
         totalExpenses: adminExp + staffExpenses,
         totalReturns: adminRet + staffReturns,
         totalNetProfit: adminProfit + staffProfitSum,
@@ -507,11 +546,13 @@ export default function Accounting() {
       totalProductCosts: purchaseCosts,
       totalInventoryCost: invCost,
       lostItemsValue: Number(data?.overview?.lostItemsValue) || 0,
+      damageValue: Number(data?.overview?.damageValue) || 0,
+      lossesValue: Number(data?.overview?.lossesValue) || 0,
       totalExpenses: emps.reduce((s, e) => s + (Number(e.expenses) || 0), 0),
       totalReturns: emps.reduce((s, e) => s + (Number(e.returnsValue) || 0), 0),
       totalNetProfit: emps.reduce((s, e) => s + (Number(e.profit) || 0), 0),
     };
-  }, [canManageAccounting, employeesData, adminData, inventoryItems, data?.overview?.lostItemsValue]);
+  }, [canManageAccounting, employeesData, adminData, inventoryItems, data?.overview?.lostItemsValue, data?.overview?.damageValue, data?.overview?.lossesValue]);
 
   const staffUi: UiAccount[] = useMemo(
     () =>
@@ -521,6 +562,9 @@ export default function Accounting() {
         role: t("موظف", "Employee"),
         customerDebts: e.customerDebts,
         warehouseValue: e.warehouseValue,
+        lostItemsValue: e.lostItemsValue,
+        damageValue: e.damageValue,
+        lossesValue: e.lossesValue,
         netProfit: e.profit,
         ...ledgerToUi(e.ledger),
       })),
@@ -540,6 +584,9 @@ export default function Accounting() {
       role: t("مدير النظام — المخزون العام", "Administrator — main warehouse"),
       customerDebts: adm.adminCustomerDebts ?? 0,
       warehouseValue: adm.adminWarehouseValue ?? 0,
+      lostItemsValue: adm.lostItemsValue,
+      damageValue: adm.damageValue,
+      lossesValue: adm.lossesValue,
       netProfit: adm.adminProfit,
       ...ledgerToUi(adm.ledger),
     };
@@ -568,6 +615,9 @@ export default function Accounting() {
       returns: mergedReturns,
       customerDebts: staffUi.reduce((s, a) => s + (a.customerDebts || 0), 0),
       warehouseValue: staffUi.reduce((s, a) => s + (a.warehouseValue || 0), 0),
+      lostItemsValue: staffUi.reduce((s, a) => s + (a.lostItemsValue || 0), 0),
+      damageValue: staffUi.reduce((s, a) => s + (a.damageValue || 0), 0),
+      lossesValue: staffUi.reduce((s, a) => s + (a.lossesValue || 0), 0),
       netProfit:
         staffUi.every((a) => a.netProfit != null)
           ? staffUi.reduce((s, a) => s + (a.netProfit || 0), 0)
@@ -787,13 +837,26 @@ export default function Accounting() {
         <SummaryCard icon={CreditCard} iconBg="bg-destructive/10" iconClass="text-destructive" title={t("ذمم العملاء", "Customer debts")} value={overview.totalCustomerDebts} hint={t("تجميع الذمم", "Receivables total")} currency={currency} />
         <SummaryCard icon={ShoppingCart} iconBg="bg-amber-500/10" iconClass="text-amber-600 dark:text-amber-400" title={t("مشتريات المنتجات (تراكمي)", "Product purchases (cumulative)")} value={overview.totalProductCosts} hint={t("تكلفة إدخال المخزون", "Stock-in cost")} currency={currency} />
         <SummaryCard icon={Warehouse} iconBg="bg-blue-500/10" iconClass="text-blue-600 dark:text-blue-400" title={t("قيمة المخزون (تكلفة)", "Inventory value (cost)")} value={overview.totalInventoryCost} hint={t("تكلفة × كمية حالية", "Cost × qty on hand")} currency={currency} />
-        {(overview.lostItemsValue ?? 0) > 0 && (
-          <SummaryCard icon={Package} iconBg="bg-orange-500/10" iconClass="text-orange-600 dark:text-orange-400" title={t("قيمة المفقودات", "Lost items value")} value={overview.lostItemsValue ?? 0} hint={t("مخصومة من المخزون الفعلي", "Deducted from on-hand stock")} currency={currency} />
-        )}
+        <SummaryCard
+          icon={TrendingDown}
+          iconBg="bg-rose-500/10"
+          iconClass="text-rose-600 dark:text-rose-400"
+          title={t("المخاسر", "Losses")}
+          value={overview.lossesValue ?? 0}
+          hint={
+            (overview.lossesValue ?? 0) > 0
+              ? t(
+                  `مفقودات ${fmt(overview.lostItemsValue ?? 0)} + إتلاف ${fmt(overview.damageValue ?? 0)} — تُخصم من الربح`,
+                  `Lost ${fmt(overview.lostItemsValue ?? 0)} + damage ${fmt(overview.damageValue ?? 0)} — deducted from profit`
+                )
+              : t("مفقودات وإتلاف بسعر التكلفة", "Lost items & damage at cost price")
+          }
+          currency={currency}
+        />
         <SummaryCard icon={Receipt} iconBg="bg-destructive/10" iconClass="text-destructive" title={t("إجمالي المصروفات", "Total expenses")} value={overview.totalExpenses} hint={t("مصروفات الموظفين", "Staff expenses")} currency={currency} />
         <SummaryCard icon={RotateCcw} iconBg="bg-amber-500/10" iconClass="text-amber-600 dark:text-amber-400" title={t("إجمالي المرتجعات", "Total returns")} value={overview.totalReturns} hint={t("بسعر البيع الفعلي", "At actual sale price")} currency={currency} />
         {overview.totalNetProfit != null && (
-          <SummaryCard icon={Calculator} iconBg="bg-emerald-500/10" iconClass="text-emerald-600 dark:text-emerald-400" title={t("صافي الربح", "Net profit")} value={Number(overview.totalNetProfit) || 0} hint={t("بعد المرتجعات والمصروفات", "After returns & expenses")} currency={currency} />
+          <SummaryCard icon={Calculator} iconBg="bg-emerald-500/10" iconClass="text-emerald-600 dark:text-emerald-400" title={t("صافي الربح", "Net profit")} value={Number(overview.totalNetProfit) || 0} hint={t("بعد المرتجعات والمصروفات والمخاسر", "After returns, expenses & losses")} currency={currency} />
         )}
       </div>
 
@@ -807,6 +870,20 @@ export default function Accounting() {
               <p className="text-xs text-muted-foreground">{t("قطع في المخزون", "Stock units")}</p>
               <p className="text-xl font-bold text-foreground">{fmt(inventoryTotalStock)}</p>
               <p className="text-[10px] text-muted-foreground">{t("\u0642\u064a\u0645\u0629 \u062a\u0642\u062f\u064a\u0631\u064a\u0629 (\u062a\u0643\u0644\u0641\u0629)", "Valuation at cost")}: {fmt(inventoryTotalValue)} {currency}</p>
+            </div>
+          </CardContent>
+        </Card>
+        <Card className="border-border/60">
+          <CardContent className="p-4 flex items-center gap-3">
+            <div className="p-3 rounded-xl bg-rose-500/10">
+              <TrendingDown size={22} className="text-rose-600 dark:text-rose-400" />
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground">{t("المخاسر (تكلفة)", "Losses (at cost)")}</p>
+              <p className="text-xl font-bold text-rose-600 dark:text-rose-400">{fmt(overview.lossesValue ?? 0)} {currency}</p>
+              <p className="text-[10px] text-muted-foreground">
+                {t("مفقودات", "Lost")}: {fmt(overview.lostItemsValue ?? 0)} · {t("إتلاف", "Damage")}: {fmt(overview.damageValue ?? 0)} · {t("تُخصم من الربح", "Deducted from profit")}
+              </p>
             </div>
           </CardContent>
         </Card>

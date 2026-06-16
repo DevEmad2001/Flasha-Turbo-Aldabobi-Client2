@@ -162,6 +162,26 @@
       line-height: 1.42;
     }
 
+    .stat-card {
+      border-radius: 0.75rem;
+      padding: 0.75rem;
+    }
+
+    .stat-card .text-2xl {
+      font-size: 1.125rem;
+      line-height: 1.5rem;
+    }
+
+    .stat-card-modern {
+      border-radius: 0.75rem;
+      padding: 0.625rem;
+    }
+
+    .stat-card-modern .text-2xl {
+      font-size: 1.125rem;
+      line-height: 1.5rem;
+    }
+
     main h1 {
       word-break: break-word;
     }
@@ -307,6 +327,55 @@
 
   .app-table-card {
     @apply rounded-2xl border border-border bg-card overflow-hidden shadow-sm;
+  }
+
+  /* Mobile-first layout helpers (used across ERP pages) */
+  .mobile-page-header {
+    @apply flex flex-col gap-3 sm:gap-4;
+  }
+
+  .mobile-page-header-row {
+    @apply flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3;
+  }
+
+  .mobile-page-header-brand {
+    @apply flex items-center gap-3 min-w-0 pe-14 sm:pe-0 sm:gap-4;
+  }
+
+  .mobile-page-icon {
+    @apply p-2.5 sm:p-4 rounded-2xl shadow-lg relative shrink-0;
+  }
+
+  .mobile-stat-grid {
+    @apply grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-4 lg:grid-cols-6;
+  }
+
+  .mobile-stat-grid-4 {
+    @apply grid grid-cols-2 gap-2 sm:gap-4 md:grid-cols-4;
+  }
+
+  .mobile-stat-grid-3 {
+    @apply grid grid-cols-3 gap-2 sm:gap-4;
+  }
+
+  .mobile-toolbar {
+    @apply grid grid-cols-2 gap-2 w-full sm:flex sm:flex-wrap sm:w-auto sm:gap-2;
+  }
+
+  .mobile-filter-scroll {
+    @apply flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 snap-x snap-mandatory custom-scrollbar sm:flex-wrap sm:overflow-visible sm:mx-0 sm:px-0;
+  }
+
+  .mobile-filter-scroll > button {
+    @apply shrink-0 snap-start whitespace-nowrap;
+  }
+
+  .mobile-action-grid {
+    @apply grid grid-cols-2 gap-2 w-full sm:flex sm:flex-wrap sm:w-auto sm:items-center;
+  }
+
+  .mobile-card-meta {
+    @apply flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between;
   }
 
   /* Button enhancements */
