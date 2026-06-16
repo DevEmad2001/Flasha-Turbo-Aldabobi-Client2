@@ -46,3 +46,45 @@ export const deleteCustomer = async (id: string): Promise<void> => {
   });
   if (!response.ok) throw new Error('Failed to delete customer');
 };
+
+export interface CustomerStatementTransaction {
+  date: string;
+  type: 'invoice' | 'payment';
+  invoiceId: string;
+  description: string;
+  paymentMethod?: string | null;
+  debit: number;
+  credit: number;
+  balance: number;
+}
+
+export interface CustomerStatement {
+  customer: {
+    id: string;
+    name: string | null;
+    phone: string | null;
+    shopName: string | null;
+  };
+  dateFrom: string | null;
+  dateTo: string | null;
+  openingBalance: number;
+  transactions: CustomerStatementTransaction[];
+  totals: { debit: number; credit: number };
+  closingBalance: number;
+}
+
+export const getCustomerStatement = async (
+  id: string,
+  params?: { dateFrom?: string; dateTo?: string }
+): Promise<CustomerStatement> => {
+  const search = new URLSearchParams();
+  if (params?.dateFrom) search.set('dateFrom', params.dateFrom);
+  if (params?.dateTo) search.set('dateTo', params.dateTo);
+  const suffix = search.toString() ? `?${search.toString()}` : '';
+  const response = await fetch(`${API_BASE_URL}/customers/${id}/statement${suffix}`);
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error((body as { error?: string }).error || 'Failed to fetch customer statement');
+  }
+  return response.json();
+};

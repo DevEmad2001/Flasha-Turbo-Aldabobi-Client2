@@ -4136,6 +4136,30 @@ app.put('/withdrawals/:id', (req, res) => {
 
 // --- Damage warehouse & stock movements ---
 
+/**
+ * عزل بيانات مستودع الإتلاف: الموظف العادي يرى فقط سجلاته
+ * (إتلاف من مستودعه، أو استبدال على فواتيره، أو إتلاف مرتجعاته).
+ * المدير ومن يملك manage_damage_warehouse يرى كل السجلات.
+ * تُعيد جملة شرطية تُضاف إلى WHERE مع معاملاتها (أو فارغة للمدير).
+ */
+function damageRecordsEmployeeScope(req) {
+  if (canManageScope(req, 'manage_damage_warehouse')) return { sql: '', params: [] };
+  const empId = String(req.auth?.id || '').trim();
+  if (!empId) return { sql: ' AND 1=0', params: [] };
+  const sql =
+    ` AND (` +
+    `(damage_records.sourceType = ? AND CAST(damage_records.sourceId AS TEXT) = CAST(? AS TEXT))` +
+    ` OR (damage_records.sourceType = ? AND CAST(damage_records.sourceId AS TEXT) IN (SELECT CAST(id AS TEXT) FROM sales WHERE CAST(employeeId AS TEXT) = CAST(? AS TEXT)))` +
+    ` OR (damage_records.sourceType = ? AND CAST(damage_records.sourceId AS TEXT) IN (SELECT CAST(id AS TEXT) FROM returns WHERE CAST(employeeId AS TEXT) = CAST(? AS TEXT)))` +
+    `)`;
+  const params = [
+    DAMAGE_SOURCE_EMPLOYEE, empId,
+    DAMAGE_SOURCE_SALE, empId,
+    DAMAGE_SOURCE_RETURN, empId,
+  ];
+  return { sql, params };
+}
+
 app.get('/damage-records', (req, res) => {
   const { date, dateFrom, dateTo, productId, employeeId, sourceType } = req.query;
   let sql = 'SELECT * FROM damage_records WHERE 1=1';
@@ -4152,6 +4176,9 @@ app.get('/damage-records', (req, res) => {
     sql += ' AND sourceType = ?';
     params.push(String(sourceType));
   }
+  const damageScope = damageRecordsEmployeeScope(req);
+  sql += damageScope.sql;
+  params.push(...damageScope.params);
   if (date) {
     sql += ' AND createdAt LIKE ?';
     params.push(`${String(date).slice(0, 10)}%`);
@@ -4183,8 +4210,9 @@ app.get('/damage-records', (req, res) => {
 
 // GET /damage-records/export — تصدير Excel لمستودع الإتلاف
 app.get('/damage-records/export', (req, res) => {
-  const sql = 'SELECT * FROM damage_records ORDER BY createdAt DESC, id DESC';
-  db.all(sql, [], async (err, rows) => {
+  const damageScope = damageRecordsEmployeeScope(req);
+  const sql = `SELECT * FROM damage_records WHERE 1=1${damageScope.sql} ORDER BY createdAt DESC, id DESC`;
+  db.all(sql, damageScope.params, async (err, rows) => {
     if (err) return res.status(400).json({ error: err.message });
 
     try {
@@ -5511,10 +5539,12 @@ app.get('/notifications', (req, res) => {
   const runQuery = (cb) => {
     let sql, params;
     if (isAdminUser) {
-      sql = 'SELECT * FROM notifications WHERE employeeId IS NULL ORDER BY date DESC';
+      // إشعارات النظام فقط (الموظف غير محدد) — لا تظهر إشعارات الموظفين الخاصة للأدمن
+      sql = "SELECT * FROM notifications WHERE NULLIF(TRIM(CAST(employeeId AS TEXT)), '') IS NULL ORDER BY date DESC";
       params = [];
     } else if (employeeId) {
-      sql = 'SELECT * FROM notifications WHERE employeeId = ? ORDER BY date DESC';
+      // الموظف يرى إشعاراته الخاصة فقط — لا تظهر له إشعارات الأدمن (employeeId NULL) ولا إشعارات زملائه
+      sql = "SELECT * FROM notifications WHERE NULLIF(TRIM(CAST(employeeId AS TEXT)), '') IS NOT NULL AND TRIM(CAST(employeeId AS TEXT)) = ? ORDER BY date DESC";
       params = [employeeId];
     } else {
       sql = 'SELECT * FROM notifications WHERE 1=0 ORDER BY date DESC';
@@ -5593,10 +5623,10 @@ app.patch('/notifications/read-all', (req, res) => {
   const employeeId = isAdminUser ? null : String(req.auth?.id || '').trim();
   let sql, params;
   if (isAdminUser) {
-    sql = 'DELETE FROM notifications WHERE employeeId IS NULL';
+    sql = "DELETE FROM notifications WHERE NULLIF(TRIM(CAST(employeeId AS TEXT)), '') IS NULL";
     params = [];
   } else if (employeeId) {
-    sql = 'DELETE FROM notifications WHERE employeeId = ?';
+    sql = "DELETE FROM notifications WHERE NULLIF(TRIM(CAST(employeeId AS TEXT)), '') IS NOT NULL AND TRIM(CAST(employeeId AS TEXT)) = ?";
     params = [employeeId];
   } else {
     sql = 'DELETE FROM notifications WHERE 1=0';
@@ -5637,6 +5667,151 @@ app.get('/customers', (req, res) => {
     if (err) return res.status(400).json({ error: err.message });
     res.json(rows.map(row => ({ ...row, id: String(row.id) })));
   });
+});
+
+/**
+ * كشف حساب العميل: حركة مدين/دائن عبر فترة زمنية اختيارية مع رصيد افتتاحي ورصيد ختامي.
+ * - كل فاتورة بيع => مدين (على العميل) بقيمة إجمالي الفاتورة
+ * - كل دفعة (sale_payments) => دائن (للعميل)
+ * تُستثنى الفواتير الملغاة والمعلّقة وغير المعتمدة من الحساب.
+ * الموظف العادي يرى فواتيره فقط لهذا العميل؛ المدير/صاحب manage_sales يرى الكل.
+ */
+app.get('/customers/:id/statement', (req, res) => {
+  const customerId = String(req.params.id || '').trim();
+  if (!customerId) return res.status(400).json({ error: 'Customer id required' });
+
+  const dateFrom = req.query.dateFrom ? String(req.query.dateFrom).slice(0, 10) : null;
+  const dateTo = req.query.dateTo ? String(req.query.dateTo).slice(0, 10) : null;
+
+  const canSeeAllSales = canManageScope(req, 'manage_sales');
+  const empId = canSeeAllSales ? null : String(req.auth?.id || '').trim();
+
+  db.get(
+    'SELECT * FROM customers WHERE CAST(id AS TEXT) = CAST(? AS TEXT)',
+    [customerId],
+    (custErr, customer) => {
+      if (custErr) return res.status(400).json({ error: custErr.message });
+
+      let salesScope = '';
+      const salesParams = [customerId];
+      if (empId) {
+        salesScope = ' AND CAST(employeeId AS TEXT) = CAST(? AS TEXT)';
+        salesParams.push(empId);
+      }
+      const excludeStatuses =
+        "COALESCE(status, '') NOT IN ('ملغي', 'cancelled', 'suspended', 'pending_approval')";
+      const salesSql =
+        `SELECT id, total, discount, paidAmount, remainingAmount, paymentMethod, status, createdAt, employeeName ` +
+        `FROM sales WHERE CAST(customerId AS TEXT) = CAST(? AS TEXT) AND ${excludeStatuses}${salesScope} ` +
+        `ORDER BY createdAt ASC, id ASC`;
+
+      db.all(salesSql, salesParams, (sErr, sales) => {
+        if (sErr) return res.status(400).json({ error: sErr.message });
+        const saleRows = sales || [];
+        const saleIds = saleRows.map((s) => s.id);
+
+        const fetchPayments = (cb) => {
+          if (saleIds.length === 0) return cb(null, []);
+          const placeholders = saleIds.map(() => '?').join(',');
+          db.all(
+            `SELECT saleId, amount, date, payMethod FROM sale_payments WHERE saleId IN (${placeholders}) ORDER BY date ASC, id ASC`,
+            saleIds,
+            cb
+          );
+        };
+
+        fetchPayments((pErr, payments) => {
+          if (pErr) return res.status(400).json({ error: pErr.message });
+
+          const dayOf = (d) => String(d || '').slice(0, 10);
+          const isBefore = (d) => (dateFrom ? dayOf(d) < dateFrom : false);
+          const inRange = (d) => {
+            const day = dayOf(d);
+            if (dateFrom && day < dateFrom) return false;
+            if (dateTo && day > dateTo) return false;
+            return true;
+          };
+
+          let opening = 0;
+          const events = [];
+
+          saleRows.forEach((s) => {
+            const amt = Number(s.total) || 0;
+            if (isBefore(s.createdAt)) {
+              opening += amt;
+            } else if (inRange(s.createdAt)) {
+              events.push({
+                date: s.createdAt,
+                type: 'invoice',
+                invoiceId: String(s.id),
+                description: `فاتورة بيع #${s.id}`,
+                paymentMethod: s.paymentMethod || null,
+                debit: amt,
+                credit: 0,
+              });
+            }
+          });
+
+          (payments || []).forEach((p) => {
+            const amt = Number(p.amount) || 0;
+            if (amt <= 0) return;
+            if (isBefore(p.date)) {
+              opening -= amt;
+            } else if (inRange(p.date)) {
+              events.push({
+                date: p.date,
+                type: 'payment',
+                invoiceId: String(p.saleId),
+                description: `دفعة على فاتورة #${p.saleId}`,
+                paymentMethod: p.payMethod || null,
+                debit: 0,
+                credit: amt,
+              });
+            }
+          });
+
+          events.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+
+          let balance = opening;
+          let totalDebit = 0;
+          let totalCredit = 0;
+          const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+          const transactions = events.map((e) => {
+            balance += e.debit - e.credit;
+            totalDebit += e.debit;
+            totalCredit += e.credit;
+            return {
+              date: e.date,
+              type: e.type,
+              invoiceId: e.invoiceId,
+              description: e.description,
+              paymentMethod: e.paymentMethod,
+              debit: round2(e.debit),
+              credit: round2(e.credit),
+              balance: round2(balance),
+            };
+          });
+
+          res.json({
+            customer: customer
+              ? {
+                  id: String(customer.id),
+                  name: customer.name || null,
+                  phone: customer.phone || null,
+                  shopName: customer.shopName || null,
+                }
+              : { id: customerId, name: null, phone: null, shopName: null },
+            dateFrom,
+            dateTo,
+            openingBalance: round2(opening),
+            transactions,
+            totals: { debit: round2(totalDebit), credit: round2(totalCredit) },
+            closingBalance: round2(balance),
+          });
+        });
+      });
+    }
+  );
 });
 
 app.post('/customers', (req, res) => {
@@ -6248,8 +6423,10 @@ app.get('/accounting/dashboard', (req, res) => {
               SELECT COALESCE(SUM(COALESCE(dr.total, dr.quantity * dr.unitPrice, 0)), 0) as val
               FROM damage_records dr
               LEFT JOIN returns r ON dr.sourceType = ? AND CAST(dr.sourceId AS TEXT) = CAST(r.id AS TEXT)
+              LEFT JOIN sales s ON dr.sourceType = ? AND CAST(dr.sourceId AS TEXT) = CAST(s.id AS TEXT)
               WHERE (dr.sourceType = ? AND CAST(dr.sourceId AS TEXT) = CAST(? AS TEXT))
-                 OR (dr.sourceType = ? AND CAST(r.employeeId AS TEXT) = CAST(? AS TEXT))`;
+                 OR (dr.sourceType = ? AND CAST(r.employeeId AS TEXT) = CAST(? AS TEXT))
+                 OR (dr.sourceType = ? AND CAST(s.employeeId AS TEXT) = CAST(? AS TEXT))`;
             const transfersReceivedSql = `SELECT SUM(ti.quantity * COALESCE(p.cost, 0)) as val FROM transfer_items ti LEFT JOIN products p ON CAST(p.id AS TEXT) = CAST(ti.productId AS TEXT) AND CAST(ti.productId AS TEXT) NOT LIKE 'ext:%' JOIN transfers t ON t.id = ti.transferId WHERE t.toEmployeeId = ? AND t.status = 'مكتمل' AND ${transferDateFilter.filter}`;
             const withdrawalCostSql = `SELECT SUM(wi.quantity * COALESCE(p.cost, 0)) as val FROM withdrawal_items wi JOIN withdrawals w ON w.id = wi.withdrawalId JOIN products p ON CAST(p.id AS TEXT) = CAST(wi.productId AS TEXT) AND CAST(wi.productId AS TEXT) NOT LIKE 'ext:%' WHERE w.employeeId = ? AND COALESCE(w.status, '') != 'مرفوض' AND ${withdrawalDateFilter.filter}`;
             const salesFromTransfersSql = `SELECT COALESCE(SUM(si.quantity * si.price), 0) as val FROM sale_items si JOIN sales s ON si.saleId = s.id WHERE s.employeeId = ? AND ${salesDateFilter.filter} ${statusFilter} AND EXISTS (SELECT 1 FROM transfer_items ti JOIN transfers t ON t.id = ti.transferId WHERE t.toEmployeeId = s.employeeId AND ti.productId = si.productId AND t.status = 'مكتمل')`;
@@ -6274,7 +6451,7 @@ app.get('/accounting/dashboard', (req, res) => {
               run(receivablesSql, pRec),
               run(warehouseSql, [eid]),
               run(lostItemsSql, [eid]),
-              run(employeeDamageSql, [DAMAGE_SOURCE_RETURN, DAMAGE_SOURCE_EMPLOYEE, eid, DAMAGE_SOURCE_RETURN, eid]),
+              run(employeeDamageSql, [DAMAGE_SOURCE_RETURN, DAMAGE_SOURCE_SALE, DAMAGE_SOURCE_EMPLOYEE, eid, DAMAGE_SOURCE_RETURN, eid, DAMAGE_SOURCE_SALE, eid]),
               run(transfersReceivedSql, pTrans),
               run(withdrawalCostSql, pWith),
               run(salesFromTransfersSql, pSales)
@@ -6731,6 +6908,18 @@ const resolveLostItemPricing = ({ employeeId, productId, fromMainStock, fallback
 
 // Lost Items CRUD Endpoints
 app.get('/lost-items', (req, res) => {
+  // عزل البيانات: الموظف العادي يرى مفقوداته فقط، والمدير/صاحب الصلاحية يرى الكل
+  const canSeeAll = canManageScope(req, 'manage_lost_items');
+  const empId = canSeeAll ? null : String(req.auth?.id || '').trim();
+  let scopeSql = '';
+  const params = [];
+  if (!canSeeAll) {
+    if (!empId) {
+      return res.json([]);
+    }
+    scopeSql = ` WHERE CAST(li.employeeId AS TEXT) = CAST(? AS TEXT)`;
+    params.push(empId);
+  }
   const sql = `
     SELECT li.*,
       CASE
@@ -6740,10 +6929,10 @@ app.get('/lost-items', (req, res) => {
       END AS employeeId,
       COALESCE(NULLIF(TRIM(li.employeeName), ''), e.name) AS employeeName
     FROM lost_items li
-    LEFT JOIN employees e ON TRIM(e.name) = TRIM(li.createdBy)
+    LEFT JOIN employees e ON TRIM(e.name) = TRIM(li.createdBy)${scopeSql}
     ORDER BY li.createdAt DESC
   `;
-  db.all(sql, [], (err, rows) => {
+  db.all(sql, params, (err, rows) => {
     if (err) return res.status(400).json({ error: err.message });
     res.json(
       (rows || []).map((r) => ({
