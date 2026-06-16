@@ -490,6 +490,17 @@ function canManageScope(req, managePermission) {
   return false;
 }
 
+/**
+ * عزل صارم: مدير النظام فقط (أو صلاحية all) يرى بيانات كل الموظفين.
+ * أي موظف آخر — حتى لو يملك صلاحية إدارة القسم — يرى سجلاته فقط.
+ * يُستخدم لمستودع الإتلاف والعناصر المفقودة (بيانات حساسة لكل موظف).
+ */
+function canViewAllEmployeeData(req) {
+  if (isAdminEmployeeRole(req.auth?.role)) return true;
+  if (authPermissions(req).includes('all')) return true;
+  return false;
+}
+
 /** null = كل السجلات (مدير)، وإلا معرّف الموظف الحالي فقط */
 function resolveEmployeeListScope(req, managePermission) {
   if (canManageScope(req, managePermission)) {
@@ -4143,7 +4154,7 @@ app.put('/withdrawals/:id', (req, res) => {
  * تُعيد جملة شرطية تُضاف إلى WHERE مع معاملاتها (أو فارغة للمدير).
  */
 function damageRecordsEmployeeScope(req) {
-  if (canManageScope(req, 'manage_damage_warehouse')) return { sql: '', params: [] };
+  if (canViewAllEmployeeData(req)) return { sql: '', params: [] };
   const empId = String(req.auth?.id || '').trim();
   if (!empId) return { sql: ' AND 1=0', params: [] };
   const sql =
@@ -6908,8 +6919,8 @@ const resolveLostItemPricing = ({ employeeId, productId, fromMainStock, fallback
 
 // Lost Items CRUD Endpoints
 app.get('/lost-items', (req, res) => {
-  // عزل البيانات: الموظف العادي يرى مفقوداته فقط، والمدير/صاحب الصلاحية يرى الكل
-  const canSeeAll = canManageScope(req, 'manage_lost_items');
+  // عزل البيانات: مدير النظام فقط يرى الكل؛ أي موظف آخر يرى مفقوداته فقط
+  const canSeeAll = canViewAllEmployeeData(req);
   const empId = canSeeAll ? null : String(req.auth?.id || '').trim();
   let scopeSql = '';
   const params = [];
