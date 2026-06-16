@@ -691,6 +691,17 @@ const TABLE_DEFINITIONS = [
 
 async function ensureColumn(table, columnName, definition) {
   await runWithRetry(`ensureColumn ${table}.${columnName}`, async () => {
+    // Guard: if the table doesn't exist yet (e.g. concurrent rebuild / partial init),
+    // skip instead of crashing the whole boot. A healthy run will create it first.
+    const tReq = pool.request();
+    tReq.input('table', table);
+    const tableExists = await tReq.query(
+      `SELECT 1 AS ok FROM sys.tables WHERE name = @table AND schema_id = SCHEMA_ID('dbo')`
+    );
+    if (!tableExists.recordset.length) {
+      console.warn(`[SQL Server] ensureColumn skip: table dbo.${table} not found yet (${columnName})`);
+      return;
+    }
     const request = pool.request();
     request.input('table', table);
     request.input('column', columnName);
@@ -701,7 +712,7 @@ async function ensureColumn(table, columnName, definition) {
       WHERE t.name = @table AND c.name = @column
     `);
     if (exists.recordset.length) return;
-    await pool.request().query(`ALTER TABLE ${table} ADD ${definition}`);
+    await pool.request().query(`ALTER TABLE dbo.${table} ADD ${definition}`);
   });
 }
 
@@ -797,7 +808,9 @@ const ready = (async () => {
   await ensureColumn('lost_items', 'costPrice', 'costPrice FLOAT DEFAULT 0');
   await ensureColumn('lost_items', 'salePrice', 'salePrice FLOAT DEFAULT 0');
   await runWithRetry('lost_items status backfill', async () => {
-    await pool.request().query("UPDATE lost_items SET status = 'missing' WHERE status IS NULL");
+    await pool.request().query(
+      "IF OBJECT_ID('dbo.lost_items', 'U') IS NOT NULL UPDATE dbo.lost_items SET status = 'missing' WHERE status IS NULL"
+    );
   });
 
   await ensureUniqueIndex('ux_employee_warehouses_employee_product', 'employee_warehouses', 'employeeId, productId');
