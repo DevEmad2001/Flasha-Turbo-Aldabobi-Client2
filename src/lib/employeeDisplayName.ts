@@ -13,3 +13,18 @@ export function pickEmployeeDisplayName(
   }
   return "";
 }
+
+/** Fixes labels accidentally stored/displayed doubled (e.g. محمدمحمد → محمد). */
+export function normalizeEmployeeDisplayLabel(
+  ...sources: (string | null | undefined)[]
+): string {
+  const raw = pickEmployeeDisplayName(...sources);
+  if (!raw) return "";
+  if (raw.length >= 2 && raw.length % 2 === 0) {
+    const half = raw.length / 2;
+    const head = raw.slice(0, half);
+    const tail = raw.slice(half);
+    if (head === tail) return head;
+  }
+  return raw;
+}

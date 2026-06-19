@@ -2833,10 +2833,10 @@ export default function Sales() {
 
       {/* View Invoice Dialog */}
       <Dialog open={isViewDialogOpen} onOpenChange={setIsViewDialogOpen}>
-        <DialogContent className="max-w-3xl max-h-[92dvh] overflow-y-auto p-4 sm:p-6">
-          <DialogHeader className="text-start pe-8">
-            <DialogTitle className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <span className="text-base sm:text-lg leading-snug break-all">
+        <DialogContent className="w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] sm:w-full sm:max-w-3xl max-h-[min(94dvh,100%)] overflow-y-auto overflow-x-hidden p-3 sm:p-6 gap-3 sm:gap-4">
+          <DialogHeader className="text-start pe-10 sm:pe-8 space-y-2">
+            <DialogTitle className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+              <span className="text-sm sm:text-lg leading-snug break-all min-w-0">
                 تفاصيل الفاتورة {selectedSale?.id}
               </span>
               <Button
@@ -3037,22 +3037,22 @@ export default function Sales() {
 
               {/* Totals */}
               <div className="rounded-xl border border-border bg-muted/20 p-3 sm:p-4 space-y-3">
-                <div className="grid grid-cols-3 gap-2 sm:gap-0 sm:flex sm:flex-col sm:space-y-2">
-                  <div className="rounded-lg bg-background/70 sm:bg-transparent p-2 sm:p-0 text-center sm:text-start sm:flex sm:justify-between sm:items-center">
-                    <span className="text-[11px] sm:text-sm text-muted-foreground block sm:inline">الإجمالي</span>
-                    <span className="text-base sm:text-2xl font-bold text-foreground sm:text-primary tabular-nums block sm:inline mt-0.5 sm:mt-0">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-0 sm:flex sm:flex-col sm:space-y-2">
+                  <div className="flex items-center justify-between rounded-lg bg-background/70 sm:bg-transparent p-2.5 sm:p-0 sm:block">
+                    <span className="text-xs sm:text-sm text-muted-foreground">الإجمالي</span>
+                    <span className="text-lg sm:text-2xl font-bold text-foreground sm:text-primary tabular-nums">
                       {selectedSale.total} د.أ
                     </span>
                   </div>
-                  <div className="rounded-lg bg-background/70 sm:bg-transparent p-2 sm:p-0 text-center sm:text-start sm:flex sm:justify-between sm:items-center">
-                    <span className="text-[11px] sm:text-sm text-muted-foreground block sm:inline">المدفوع</span>
-                    <span className="text-base sm:text-sm font-semibold text-success tabular-nums block sm:inline mt-0.5 sm:mt-0">
+                  <div className="flex items-center justify-between rounded-lg bg-background/70 sm:bg-transparent p-2.5 sm:p-0 sm:block">
+                    <span className="text-xs sm:text-sm text-muted-foreground">المدفوع</span>
+                    <span className="text-base sm:text-sm font-semibold text-success tabular-nums">
                       {selectedSale.paidAmount} د.أ
                     </span>
                   </div>
-                  <div className="rounded-lg bg-background/70 sm:bg-transparent p-2 sm:p-0 text-center sm:text-start sm:flex sm:justify-between sm:items-center">
-                    <span className="text-[11px] sm:text-sm text-muted-foreground block sm:inline">المتبقي</span>
-                    <span className="text-base sm:text-sm font-semibold text-warning tabular-nums block sm:inline mt-0.5 sm:mt-0">
+                  <div className="flex items-center justify-between rounded-lg bg-background/70 sm:bg-transparent p-2.5 sm:p-0 sm:block">
+                    <span className="text-xs sm:text-sm text-muted-foreground">المتبقي</span>
+                    <span className="text-base sm:text-sm font-semibold text-warning tabular-nums">
                       {selectedSale.remainingAmount} د.أ
                     </span>
                   </div>

@@ -47,7 +47,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
 import { SearchableSelect } from "@/components/SearchableSelect";
-import { pickEmployeeDisplayName } from "@/lib/employeeDisplayName";
+import { pickEmployeeDisplayName, normalizeEmployeeDisplayLabel } from "@/lib/employeeDisplayName";
 
 const LostItemsPage = () => {
   const { t, isRTL } = useLanguage();
@@ -231,8 +231,17 @@ const LostItemsPage = () => {
   const lockedSellerName = useMemo(() => {
     if (!user?.id) return "";
     const emp = employees.find((e) => String(e.id) === String(user.id));
-    return pickEmployeeDisplayName(emp?.name, user.name, user.username);
+    return normalizeEmployeeDisplayLabel(emp?.name, user.name, user.username);
   }, [employees, user]);
+
+  const sellerLabelForItem = (item: LostItem) => {
+    const emp = employees.find((e) => String(e.id) === String(item.employeeId));
+    return (
+      normalizeEmployeeDisplayLabel(item.employeeName, emp?.name, emp?.username) ||
+      (String(item.employeeId) === String(user?.id) ? lockedSellerName : "") ||
+      "-"
+    );
+  };
 
   const productSelectOptions = useMemo(() => {
     if (isAdmin) {
@@ -451,7 +460,7 @@ const LostItemsPage = () => {
 
     const exportData = filteredItems.map((item) => ({
       [t("اسم المنتج", "Product Name")]: item.productName,
-      [t("البائع", "Seller")]: item.employeeName || "-",
+      [t("البائع", "Seller")]: sellerLabelForItem(item),
       [t("الكمية", "Quantity")]: item.quantity,
       [t("سعر التكلفة", "Cost Price")]: item.costPrice ?? "-",
       [t("إجمالي التكلفة", "Total Cost")]: item.costPrice != null ? (item.costPrice * item.quantity).toFixed(2) : "-",
@@ -754,10 +763,7 @@ const LostItemsPage = () => {
                 <TableRow key={item.id}>
                   <TableCell className="font-medium">{item.productName}</TableCell>
                   <TableCell>
-                    {item.employeeName ||
-                      employees.find((e) => String(e.id) === String(item.employeeId))?.name ||
-                      (String(item.employeeId) === String(user?.id) ? lockedSellerName : "") ||
-                      "-"}
+                    {sellerLabelForItem(item)}
                   </TableCell>
                   <TableCell>{item.quantity}</TableCell>
                   <TableCell className="text-destructive font-medium">
@@ -836,10 +842,7 @@ const LostItemsPage = () => {
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold truncate">{item.productName}</p>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    {item.employeeName ||
-                      employees.find((e) => String(e.id) === String(item.employeeId))?.name ||
-                      (String(item.employeeId) === String(user?.id) ? lockedSellerName : "") ||
-                      "-"}
+                    {sellerLabelForItem(item)}
                   </p>
                 </div>
                 <Select

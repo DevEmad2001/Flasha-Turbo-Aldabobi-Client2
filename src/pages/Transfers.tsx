@@ -154,15 +154,18 @@ export default function Transfers() {
       username: e.username || ""
     })), [apiEmployees]);
 
-  // الموظفون الآخرون فقط (استبعاد المستخدم الحالي من قائمة المستلم)
-  const otherEmployees = useMemo(() =>
-    employees.filter((emp) => {
-      if (!user) return true;
-      if (String(emp.id) === String(user.id)) return false;
-      if (user.username && emp.username && emp.username === user.username) return false;
-      return true;
-    }),
-    [employees, user]
+  // المستلمون: استبعاد المرسل (للأدمن) والمستخدم الحالي (للموظف)
+  const otherEmployees = useMemo(
+    () =>
+      employees.filter((emp) => {
+        if (effectiveFromId && String(emp.id) === String(effectiveFromId)) return false;
+        if (!isAdmin && user) {
+          if (String(emp.id) === String(user.id)) return false;
+          if (user.username && emp.username && emp.username === user.username) return false;
+        }
+        return true;
+      }),
+    [employees, user, effectiveFromId, isAdmin]
   );
 
   const categories = useMemo(() => [...new Set(products.map(p => p.category).filter((c): c is string => Boolean(c)))], [products]);
@@ -300,6 +303,11 @@ export default function Transfers() {
     
     if (!toEmployee || !fromEmployee) return;
 
+    if (String(fromEmployee.id) === String(toEmployee.id)) {
+      toast.error(language === "ar" ? "لا يمكن التحويل إلى نفس الموظف" : "Cannot transfer to the same employee");
+      return;
+    }
+
     const transferProducts = newTransfer.selectedProducts.map(sp => {
       const product = products.find(p => p.id === sp.productId);
       return {
@@ -393,7 +401,14 @@ export default function Transfers() {
                   {isAdmin ? (
                     <select
                       value={newTransfer.fromEmployeeId ?? ""}
-                      onChange={(e) => setNewTransfer(prev => ({ ...prev, fromEmployeeId: e.target.value }))}
+                      onChange={(e) =>
+                        setNewTransfer((prev) => {
+                          const fromEmployeeId = e.target.value;
+                          const toEmployeeId =
+                            String(prev.toEmployeeId) === String(fromEmployeeId) ? "" : prev.toEmployeeId;
+                          return { ...prev, fromEmployeeId, toEmployeeId };
+                        })
+                      }
                       className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
                     >
                       <option value="">{language === "ar" ? "اختر الموظف المصدر" : "Select source employee"}</option>

@@ -38,6 +38,12 @@ const corsAllowlist = new Set([
   'http://127.0.0.1:4173',
   'http://194.163.157.119',
   'http://194.163.157.119:8080',
+  'http://194.163.157.119:8081',
+  'http://flasha.mq-erp.com',
+  'http://flasha.mq-erp.com:8081',
+  'https://flasha.mq-erp.com',
+  'http://tr.turbo-erp.com',
+  'https://tr.turbo-erp.com',
   'https://mq-erp.com',
   'https://www.mq-erp.com',
   'https://mqfrontend.onrender.com',
@@ -3637,6 +3643,16 @@ app.get('/transfers', (req, res) => {
 
 app.post('/transfers', async (req, res) => {
   const { fromEmployeeId, fromEmployeeName, toEmployeeId, toEmployeeName, products, date, status } = req.body;
+
+  if (
+    fromEmployeeId != null &&
+    toEmployeeId != null &&
+    String(fromEmployeeId).trim() !== '' &&
+    String(toEmployeeId).trim() !== '' &&
+    String(fromEmployeeId).trim() === String(toEmployeeId).trim()
+  ) {
+    return res.status(400).json({ error: 'لا يمكن التحويل إلى نفس الموظف' });
+  }
   
   if (products && products.length > 0) {
     try {
@@ -6938,9 +6954,9 @@ app.get('/lost-items', (req, res) => {
         WHEN TRIM(COALESCE(li.employeeName, '')) IN ('المخزون الرئيسي', 'Main stock') THEN NULL
         ELSE CAST(e.id AS TEXT)
       END AS employeeId,
-      COALESCE(NULLIF(TRIM(li.employeeName), ''), e.name) AS employeeName
+      COALESCE(NULLIF(TRIM(e.name), ''), NULLIF(TRIM(li.employeeName), '')) AS employeeName
     FROM lost_items li
-    LEFT JOIN employees e ON TRIM(e.name) = TRIM(li.createdBy)${scopeSql}
+    LEFT JOIN employees e ON CAST(e.id AS TEXT) = CAST(NULLIF(TRIM(li.employeeId), '') AS TEXT)${scopeSql}
     ORDER BY li.createdAt DESC
   `;
   db.all(sql, params, (err, rows) => {

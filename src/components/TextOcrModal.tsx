@@ -88,14 +88,10 @@ export default function TextOcrModal({ open, onClose, onDetect }: TextOcrModalPr
     setCameraError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       });
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
       setCameraOn(true);
     } catch (err) {
       const msg = (err as DOMException)?.name === "NotAllowedError"
@@ -104,6 +100,28 @@ export default function TextOcrModal({ open, onClose, onDetect }: TextOcrModalPr
       setCameraError(msg);
     }
   }, [t]);
+
+  useEffect(() => {
+    if (!cameraOn || !streamRef.current) return;
+    const video = videoRef.current;
+    if (!video) return;
+
+    let cancelled = false;
+    const attach = async () => {
+      video.srcObject = streamRef.current;
+      try {
+        await video.play();
+      } catch {
+        if (!cancelled) {
+          setCameraError(t("تعذر تشغيل الكاميرا", "Could not start camera preview"));
+        }
+      }
+    };
+    void attach();
+    return () => {
+      cancelled = true;
+    };
+  }, [cameraOn, t]);
 
   const handleUploadImage = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -138,15 +156,14 @@ export default function TextOcrModal({ open, onClose, onDetect }: TextOcrModalPr
 
         <div className="space-y-4">
           <div className="relative overflow-hidden rounded-xl bg-black aspect-[4/3] w-full">
-            {cameraOn ? (
-              <video
-                ref={videoRef}
-                className="absolute inset-0 h-full w-full object-cover"
-                playsInline
-                muted
-                autoPlay
-              />
-            ) : (
+            <video
+              ref={videoRef}
+              className={`absolute inset-0 h-full w-full object-cover ${cameraOn ? "block" : "hidden"}`}
+              playsInline
+              muted
+              autoPlay
+            />
+            {!cameraOn && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
                 <Type className="h-12 w-12 text-muted-foreground/40" />
                 <p className="text-sm text-muted-foreground">

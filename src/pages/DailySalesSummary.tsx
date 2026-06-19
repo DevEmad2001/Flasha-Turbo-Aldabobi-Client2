@@ -62,6 +62,7 @@ const paymentTypeBadge = (type: string | undefined) => {
 const CASH_METHODS = new Set(["cash", "نقدي", "كاش", "card", "فيزا"]);
 const CREDIT_METHODS = new Set(["credit", "ذمة", "installment", "تقسيط", "تقسيط ذمة"]);
 const WALLET_METHODS = new Set(["wallet", "click", "محفظة", "كليك"]);
+const SPLIT_METHODS = new Set(["split", "مقسّم"]);
 
 function paymentBreakdownFromSummary(
   rows: { method: string; amount: number }[] | undefined
@@ -73,8 +74,8 @@ function paymentBreakdownFromSummary(
   const cash = Math.round(amountFor(CASH_METHODS) * 100) / 100;
   const credit = Math.round(amountFor(CREDIT_METHODS) * 100) / 100;
   const wallet = Math.round(amountFor(WALLET_METHODS) * 100) / 100;
-  const netCash = Math.round((cash - credit - wallet) * 100) / 100;
-  return { cash, credit, wallet, netCash };
+  const split = Math.round(amountFor(SPLIT_METHODS) * 100) / 100;
+  return { cash, credit, wallet, split };
 }
 
 export default function DailySalesSummary() {
@@ -121,6 +122,7 @@ export default function DailySalesSummary() {
     printDailySalesReceipt(date, {
       ...breakdown,
       invoiceCount: data.invoiceCount,
+      netSales: data.netSales,
       suspendedCount: suspendedCount > 0 ? suspendedCount : undefined,
     });
   };
@@ -228,13 +230,13 @@ export default function DailySalesSummary() {
         </p>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-4 sm:mb-6">
         <div className="stat-card-modern">
           <div className="flex items-center gap-2 text-muted-foreground text-sm">
             <Receipt size={16} />
             {isRTL ? "عدد الفواتير" : "Invoices"}
           </div>
-          <p className="text-2xl font-bold mt-2">{isLoading ? "…" : data?.invoiceCount ?? 0}</p>
+          <p className="text-xl sm:text-2xl font-bold mt-2">{isLoading ? "…" : data?.invoiceCount ?? 0}</p>
         </div>
         <div className="stat-card-modern">
           <div className="flex items-center gap-2 text-muted-foreground text-sm">
@@ -265,12 +267,13 @@ export default function DailySalesSummary() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="app-table-card p-4">
-          <h2 className="font-semibold mb-3 flex items-center gap-2">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+        <div className="app-table-card p-3 sm:p-4 min-w-0">
+          <h2 className="font-semibold mb-3 flex items-center gap-2 text-sm sm:text-base">
             <Wallet size={18} />
             {isRTL ? "المبيعات حسب طريقة الدفع" : "Sales by payment method"}
           </h2>
+          <div className="overflow-x-auto -mx-1 px-1">
           <Table>
             <TableHeader>
               <TableRow>
@@ -299,14 +302,15 @@ export default function DailySalesSummary() {
               )}
             </TableBody>
           </Table>
+          </div>
         </div>
 
-        <div className="app-table-card p-4">
-          <h2 className="font-semibold mb-3 flex items-center gap-2">
+        <div className="app-table-card p-3 sm:p-4 min-w-0">
+          <h2 className="font-semibold mb-3 flex items-center gap-2 text-sm sm:text-base">
             <RotateCcw size={18} />
             {isRTL ? "المرتجعات" : "Returns"}
           </h2>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4">
             <div>
               <p className="text-sm text-muted-foreground">{isRTL ? "عدد المرتجعات" : "Return count"}</p>
               <p className="text-xl font-bold">{data?.returnsCount ?? 0}</p>
@@ -320,10 +324,11 @@ export default function DailySalesSummary() {
           </div>
         </div>
 
-        <div className="app-table-card p-4 lg:col-span-2">
-          <h2 className="font-semibold mb-3">
+        <div className="app-table-card p-3 sm:p-4 lg:col-span-2 min-w-0">
+          <h2 className="font-semibold mb-3 text-sm sm:text-base">
             {isRTL ? "المنتجات الأكثر مبيعاً" : "Top products"}
           </h2>
+          <div className="overflow-x-auto -mx-1 px-1">
           <Table>
             <TableHeader>
               <TableRow>
@@ -352,19 +357,20 @@ export default function DailySalesSummary() {
               )}
             </TableBody>
           </Table>
+          </div>
         </div>
       </div>
 
-      <div className="mt-8">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold">
+      <div className="mt-6 sm:mt-8 min-w-0">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
+          <h2 className="text-base sm:text-lg font-semibold">
             {isRTL ? "فواتير اليوم" : "Today's Invoices"}
           </h2>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2 w-full sm:w-auto">
             <Button
               variant="outline"
               size="sm"
-              className="gap-2"
+              className="gap-2 flex-1 sm:flex-none min-w-[calc(50%-0.25rem)] sm:min-w-0"
               onClick={handlePrintSmallReceipt}
               disabled={!data || isLoading}
             >
@@ -374,27 +380,68 @@ export default function DailySalesSummary() {
             <Button
               variant="outline"
               size="sm"
-              className="gap-2"
+              className="gap-2 flex-1 sm:flex-none min-w-[calc(50%-0.25rem)] sm:min-w-0"
               onClick={handlePrintDayReport}
               disabled={sales.length === 0}
             >
               <Printer size={16} />
-              {isRTL ? "طباعة ملخص اليوم" : "Print day report"}
+              <span className="truncate">{isRTL ? "طباعة ملخص اليوم" : "Print day report"}</span>
             </Button>
             <Button
               variant="outline"
               size="sm"
-              className="gap-2"
+              className="gap-2 flex-1 sm:flex-none min-w-[calc(50%-0.25rem)] sm:min-w-0"
               onClick={exportToExcel}
               disabled={sales.length === 0}
             >
               <FileDown size={16} />
-              {isRTL ? "تصدير إكسيل" : "Export Excel"}
+              <span className="truncate">{isRTL ? "تصدير إكسيل" : "Export Excel"}</span>
             </Button>
           </div>
         </div>
 
-        <div className="border rounded-lg overflow-hidden">
+        {/* Mobile invoice cards */}
+        <div className="md:hidden space-y-3">
+          {salesLoading ? (
+            <p className="text-center py-8 text-muted-foreground text-sm">
+              {isRTL ? "جاري التحميل..." : "Loading..."}
+            </p>
+          ) : sales.length === 0 ? (
+            <p className="text-center py-8 text-muted-foreground text-sm">
+              {isRTL ? "لا توجد فواتير في هذا اليوم" : "No invoices for this day"}
+            </p>
+          ) : (
+            sales.map((sale) => (
+              <div key={sale.id} className="rounded-xl border bg-card p-3 space-y-2 shadow-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-sm break-all">#{sale.id}</p>
+                    <p className="text-xs text-muted-foreground truncate mt-0.5">{sale.customerName || "—"}</p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="shrink-0 h-8 w-8"
+                    onClick={() => handlePrint(sale)}
+                    title={isRTL ? "طباعة" : "Print"}
+                  >
+                    <Printer size={16} />
+                  </Button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {paymentTypeBadge(sale.paymentMethod)}
+                  <span className="text-sm font-bold tabular-nums">{sale.total} {currency}</span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {sale.createdAt?.slice(0, 10) || "—"}
+                </p>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="hidden md:block border rounded-lg overflow-hidden">
+          <div className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
@@ -456,6 +503,7 @@ export default function DailySalesSummary() {
               )}
             </TableBody>
           </Table>
+          </div>
         </div>
       </div>
     </PageWrapper>

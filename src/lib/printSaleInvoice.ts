@@ -34,8 +34,120 @@ export function setInvoiceLogoUrl(url: string | null | undefined): void {
 /** @deprecated Use getInvoiceLogoUrl() so settings-configured logos are honored. */
 export const INVOICE_LOGO_URL = DEFAULT_INVOICE_LOGO_URL;
 
+const PRINT_ROOT_ID = "__flasha_print_root__";
+const PRINT_STYLE_ID = "__flasha_print_style__";
+
+function isMobilePrintDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return true;
+  return navigator.maxTouchPoints > 0 && window.innerWidth < 1024;
+}
+
+function parsePrintHtml(html: string): { styles: string; body: string } {
+  const styleBlocks: string[] = [];
+  const styleRegex = /<style[^>]*>([\s\S]*?)<\/style>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = styleRegex.exec(html)) !== null) {
+    styleBlocks.push(match[1]);
+  }
+  const bodyMatch = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  return {
+    styles: styleBlocks.join("\n"),
+    body: bodyMatch?.[1] ?? html,
+  };
+}
+
+function waitForImages(root: ParentNode, cb: () => void): void {
+  const imgs = Array.from(root.querySelectorAll("img"));
+  if (imgs.length === 0) {
+    cb();
+    return;
+  }
+  let done = 0;
+  const tick = () => {
+    done += 1;
+    if (done >= imgs.length) cb();
+  };
+  imgs.forEach((img) => {
+    if (img.complete) tick();
+    else {
+      img.addEventListener("load", tick, { once: true });
+      img.addEventListener("error", tick, { once: true });
+    }
+  });
+}
+
+/** Print from the main window — required on phones so the system print picker (Bluetooth/USB) appears. */
+function printViaMainWindow(html: string): boolean {
+  try {
+    document.getElementById(PRINT_ROOT_ID)?.remove();
+    document.getElementById(PRINT_STYLE_ID)?.remove();
+
+    const { styles, body } = parsePrintHtml(html);
+    const printRoot = document.createElement("div");
+    printRoot.id = PRINT_ROOT_ID;
+    printRoot.setAttribute("aria-hidden", "true");
+    printRoot.innerHTML = body;
+
+    const printStyle = document.createElement("style");
+    printStyle.id = PRINT_STYLE_ID;
+    printStyle.textContent = `
+      @media print {
+        body > *:not(#${PRINT_ROOT_ID}) { display: none !important; }
+        #${PRINT_ROOT_ID} {
+          display: block !important;
+          position: static !important;
+          width: 80mm !important;
+          margin: 0 auto !important;
+        }
+      }
+      @media screen {
+        #${PRINT_ROOT_ID} {
+          position: fixed;
+          left: -10000px;
+          top: 0;
+          visibility: hidden;
+          pointer-events: none;
+        }
+      }
+      ${styles}
+    `;
+
+    document.head.appendChild(printStyle);
+    document.body.appendChild(printRoot);
+
+    const cleanup = () => {
+      try {
+        printStyle.remove();
+        printRoot.remove();
+      } catch {
+        /* ignore */
+      }
+    };
+
+    window.addEventListener("afterprint", () => setTimeout(cleanup, 500), { once: true });
+
+    waitForImages(printRoot, () => {
+      setTimeout(() => {
+        window.focus();
+        window.print();
+      }, 150);
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Opens the print dialog without closing before the user finishes (print() is non-blocking). */
 export function openPrintDocument(html: string): void {
+  if (isMobilePrintDevice()) {
+    if (printViaMainWindow(html)) return;
+    openPrintPopup(html);
+    return;
+  }
+
   const iframe = document.createElement("iframe");
   iframe.setAttribute("aria-hidden", "true");
   iframe.title = "print";
@@ -266,7 +378,8 @@ export function printDailySalesReceipt(
     cash: number;
     credit: number;
     wallet: number;
-    netCash: number;
+    split?: number;
+    netSales: number;
     invoiceCount: number;
     suspendedCount?: number;
   }
@@ -328,10 +441,11 @@ export function printDailySalesReceipt(
     <div class="summary">
       <div class="srow"><span>عدد الفواتير</span><span>${summary.invoiceCount}</span></div>
       ${summary.suspendedCount != null && summary.suspendedCount > 0 ? `<div class="srow"><span>فواتير معلقة</span><span>${summary.suspendedCount}</span></div>` : ""}
-      <div class="srow"><span>كاش</span><span>${formatMoney(summary.cash)} د.أ</span></div>
+      <div class="srow"><span>كاش / فيزا</span><span>${formatMoney(summary.cash)} د.أ</span></div>
       <div class="srow"><span>ذمة</span><span>${formatMoney(summary.credit)} د.أ</span></div>
       <div class="srow"><span>محفظة</span><span>${formatMoney(summary.wallet)} د.أ</span></div>
-      <div class="srow net"><span>صافي الكاش</span><span>${formatMoney(summary.netCash)} د.أ</span></div>
+      ${summary.split != null && summary.split > 0 ? `<div class="srow"><span>مقسّم</span><span>${formatMoney(summary.split)} د.أ</span></div>` : ""}
+      <div class="srow net"><span>صافي المبيعات</span><span>${formatMoney(summary.netSales)} د.أ</span></div>
     </div>
     <hr class="dash-divider" />
     <div class="receipt-footer">FLASHA — ملخص يومي</div>
