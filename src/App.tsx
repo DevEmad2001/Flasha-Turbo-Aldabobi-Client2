@@ -7,7 +7,9 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
 import { SidebarProvider } from "@/contexts/SidebarContext";
 import { LanguageProvider } from "@/contexts/LanguageContext";
+import { AppBrandingSync } from "@/components/AppBrandingSync";
 import { AuthProvider } from "@/contexts/AuthContext";
+import ErrorBoundary from "@/components/ErrorBoundary";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { PermissionGuard } from "@/components/PermissionGuard";
 import { MainLayout } from "@/components/layout/MainLayout";
@@ -56,6 +58,7 @@ const pageFallback = (
 const App = () => (
   <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
     <LanguageProvider>
+      <AppBrandingSync />
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
           <SidebarProvider>
@@ -77,14 +80,14 @@ const App = () => (
                           <Routes>
                             <Route path="/" element={<Home />} />
                             <Route path="/dashboard" element={<PermissionGuard permission="view_dashboard"><Dashboard /></PermissionGuard>} />
-                            <Route path="/products" element={<PermissionGuard permission="view_products"><Products /></PermissionGuard>} />
+                            <Route path="/products" element={<PermissionGuard permission="view_products"><ErrorBoundary><Products /></ErrorBoundary></PermissionGuard>} />
                             <Route path="/categories" element={<PermissionGuard permission="view_categories"><Categories /></PermissionGuard>} />
                             <Route path="/withdrawals" element={<PermissionGuard permission="view_withdrawals"><Withdrawals /></PermissionGuard>} />
                             <Route path="/employees" element={<PermissionGuard permission="view_employees"><Employees /></PermissionGuard>} />
                             <Route path="/roles" element={<PermissionGuard permission="view_roles"><Roles /></PermissionGuard>} />
                             <Route path="/employee-warehouses" element={<PermissionGuard permission="view_employee_warehouses"><EmployeeWarehouses /></PermissionGuard>} />
                             <Route path="/sales" element={<PermissionGuard permission="view_sales"><Sales /></PermissionGuard>} />
-                            <Route path="/pos" element={<PermissionGuard permission="view_pos"><PosCheckout /></PermissionGuard>} />
+                            <Route path="/pos" element={<PermissionGuard permission="view_pos"><ErrorBoundary><PosCheckout /></ErrorBoundary></PermissionGuard>} />
                             <Route path="/transfers" element={<PermissionGuard permission="view_transfers"><Transfers /></PermissionGuard>} />
                             <Route path="/returns" element={<PermissionGuard permission="view_returns"><Returns /></PermissionGuard>} />
                             <Route path="/damage-warehouse" element={<PermissionGuard permission="view_damage_warehouse"><DamageWarehouse /></PermissionGuard>} />

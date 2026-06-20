@@ -30,7 +30,7 @@ import {
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getProducts, createProduct, updateProduct, deleteProduct, getProductHistory, type Product, type ProductHistoryItem } from "@/api/products";
+import { getProducts, getProduct, createProduct, updateProduct, deleteProduct, getProductHistory, type Product, type ProductHistoryItem } from "@/api/products";
 import { createDamageFromProduct } from "@/api/damageRecords";
 import { Textarea } from "@/components/ui/textarea";
 import { getCategories, createCategory, deleteCategory } from "@/api/categories";
@@ -47,8 +47,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { ensureTajawalFont } from "@/lib/pdf-fonts";
-import { pdfArabic } from "@/lib/pdf-arabic";
 import { exportExcelFile } from "@/lib/exportExcel";
 import { MAX_IMAGE_UPLOAD_MB } from "@/api/uploadErrors";
 
@@ -418,10 +416,10 @@ export default function Products() {
     if (editBarcodeImageRef.current) editBarcodeImageRef.current.value = '';
   };
 
-  // Fetch products using React Query
+  // Fetch products — lite list on mobile (no image blobs → avoids iOS PWA crash)
   const { data: productsFromApi = [], isLoading, isError } = useQuery({
-    queryKey: ['products'],
-    queryFn: getProducts,
+    queryKey: ['products', isMobile ? 'lite' : 'full'],
+    queryFn: () => getProducts({ lite: isMobile }),
   });
 
   const products = useMemo(() => {
@@ -557,10 +555,13 @@ export default function Products() {
     }
 
     try {
-      const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
-        import("jspdf"),
-        import("jspdf-autotable"),
-      ]);
+      const [{ default: jsPDF }, { default: autoTable }, { ensureTajawalFont }, { pdfArabic }] =
+        await Promise.all([
+          import("jspdf"),
+          import("jspdf-autotable"),
+          import("@/lib/pdf-fonts"),
+          import("@/lib/pdf-arabic"),
+        ]);
       const doc = new jsPDF({
         orientation: 'landscape',
         unit: 'mm',
@@ -858,22 +859,31 @@ export default function Products() {
     });
   };
 
-  const openEditDialog = (product: Product) => {
-    setSelectedProduct(product);
+  const openEditDialog = async (product: Product) => {
+    let fullProduct = product;
+    if (isMobile && !product.image) {
+      try {
+        const fetched = await getProduct(product.id);
+        if (fetched) fullProduct = fetched;
+      } catch {
+        /* keep lite row */
+      }
+    }
+    setSelectedProduct(fullProduct);
     setEditProduct({
-      name: product.name,
-      category: product.category,
-      price: (product.price ?? product.priceVip ?? 0).toString(),
-      discount: (product.discount ?? 0).toString(),
-      cost: product.cost.toString(),
-      minSellPrice: (product.minSellPrice ?? 0).toString(),
-      stock: product.stock.toString(),
-      minStock: product.minStock.toString(),
-      barcode: product.barcode || "",
-      image: product.image || "",
-      versions: product.versions || []
+      name: fullProduct.name,
+      category: fullProduct.category,
+      price: (fullProduct.price ?? fullProduct.priceVip ?? 0).toString(),
+      discount: (fullProduct.discount ?? 0).toString(),
+      cost: fullProduct.cost.toString(),
+      minSellPrice: (fullProduct.minSellPrice ?? 0).toString(),
+      stock: fullProduct.stock.toString(),
+      minStock: fullProduct.minStock.toString(),
+      barcode: fullProduct.barcode || "",
+      image: fullProduct.image || "",
+      versions: fullProduct.versions || []
     });
-    setEditImagePreview(product.image || "");
+    setEditImagePreview(fullProduct.image || "");
     setIsEditDialogOpen(true);
   };
 
@@ -920,8 +930,8 @@ export default function Products() {
 
   return (
     <div className="app-page-root">
-      {/* Animated Background */}
-      <div className="fixed inset-0 -z-10 overflow-hidden pointer-events-none">
+      {/* Background scoped to page (fixed breaks iOS PWA layout/zoom) */}
+      <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none">
         <div className="absolute top-20 right-10 w-72 h-72 bg-blue-500/5 rounded-full blur-3xl animate-pulse" />
         <div className="absolute bottom-20 left-10 w-80 h-80 bg-accent/5 rounded-full blur-3xl animate-pulse animation-delay-200" />
       </div>

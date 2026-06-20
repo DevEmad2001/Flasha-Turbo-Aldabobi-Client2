@@ -26,9 +26,10 @@ export interface Product {
   updatedAt: string;
 }
 
-// GET /products
-export const getProducts = async (): Promise<Product[]> => {
-  const response = await fetch(`${API_BASE_URL}/products`);
+// GET /products — lite=1 skips image blobs (safer on mobile PWA)
+export const getProducts = async (options?: { lite?: boolean }): Promise<Product[]> => {
+  const qs = options?.lite ? "?lite=1" : "";
+  const response = await fetch(`${API_BASE_URL}/products${qs}`);
   if (!response.ok) throw new Error('Failed to fetch products');
   return response.json();
 };

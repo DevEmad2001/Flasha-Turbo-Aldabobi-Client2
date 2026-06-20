@@ -31,9 +31,11 @@ const PORT = process.env.PORT || 3001;
 
 const corsAllowlist = new Set([
   'http://localhost:8080',
+  'http://localhost:8081',
   'http://localhost:5173',
   'http://localhost:4173',
   'http://127.0.0.1:8080',
+  'http://127.0.0.1:8081',
   'http://127.0.0.1:5173',
   'http://127.0.0.1:4173',
   'http://194.163.157.119',
@@ -734,8 +736,9 @@ app.delete('/categories/:id', (req, res) => {
 
 // --- Products ---
 
-// GET /products
+// GET /products — ?lite=1 omits heavy image blobs (mobile list performance)
 app.get('/products', (req, res) => {
+  const lite = req.query.lite === '1' || req.query.lite === 'true';
   const orderBy = isSqlServer
     ? 'ORDER BY TRY_CAST(id AS INT) DESC'
     : isPostgres
@@ -744,11 +747,15 @@ app.get('/products', (req, res) => {
   const sql = `SELECT * FROM products ${orderBy}`;
   db.all(sql, [], (err, rows) => {
     if (err) return res.status(400).json({ error: err.message });
-    const products = rows.map(row => ({
-      ...row,
-      id: String(row.id),
-      versions: row.versions ? JSON.parse(row.versions) : []
-    }));
+    const products = rows.map(row => {
+      const product = {
+        ...row,
+        id: String(row.id),
+        versions: row.versions ? JSON.parse(row.versions) : [],
+      };
+      if (lite) delete product.image;
+      return product;
+    });
     res.json(products);
   });
 });

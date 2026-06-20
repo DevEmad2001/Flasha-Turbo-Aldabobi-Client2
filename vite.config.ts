@@ -7,6 +7,7 @@ import { VitePWA } from "vite-plugin-pwa";
 // Hosts allowed when dev/preview is accessed by hostname (PWA / reverse-proxy checks).
 const pwaAllowedHosts = [
   "productflasha.onrender.com",
+  "http://localhost:8081",
 ];
 
 const flashaBuildStamp = new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
@@ -49,7 +50,8 @@ export default defineConfig(({ mode }) => ({
         "robots.txt",
         "flasha-logo.svg",
         "flasha-icon.svg",
-        "logonew.png",
+        "logotrubonewArabic.png",
+        "logotrubonewEnglish.png",
         "logorepictnew.png",
         "placeholder.svg",
       ],
@@ -68,19 +70,25 @@ export default defineConfig(({ mode }) => ({
         orientation: "any",
         icons: [
           {
-            src: "/logonew.png",
+            src: "/logotrubonewArabic.png",
             sizes: "192x192",
             type: "image/png",
             purpose: "any",
           },
           {
-            src: "/logonew.png",
+            src: "/logotrubonewArabic.png",
             sizes: "512x512",
             type: "image/png",
             purpose: "any",
           },
           {
-            src: "/logonew.png",
+            src: "/logotrubonewEnglish.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: "/logotrubonewArabic.png",
             sizes: "192x192",
             type: "image/png",
             purpose: "maskable",

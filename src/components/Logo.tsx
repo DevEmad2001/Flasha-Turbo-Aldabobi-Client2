@@ -1,15 +1,12 @@
 import { cn } from "@/lib/utils";
-import logoNew from "@/assets/logonew.png";
+import { useLanguage } from "@/contexts/LanguageContext";
+import { getAppLogoUrl } from "@/lib/appLogo";
 
-/** Public URL for print windows and PWA (same file in /public). */
-export const LOGO_PUBLIC_URL = "/logonew.png";
-
-type LogoVariant = "sidebar" | "auth" | "print";
+type LogoVariant = "sidebar" | "auth";
 
 const variantClass: Record<LogoVariant, string> = {
   sidebar: "h-[5.5rem] w-auto max-w-[10rem] object-contain",
   auth: "h-52 w-auto max-w-[14rem] object-contain",
-  print: "h-14 w-auto max-w-[9rem] object-contain",
 };
 
 interface LogoProps {
@@ -18,12 +15,20 @@ interface LogoProps {
   alt?: string;
 }
 
-export function Logo({ variant = "sidebar", className, alt = "FLASHA" }: LogoProps) {
+export function Logo({ variant = "sidebar", className, alt }: LogoProps) {
+  const { language, t } = useLanguage();
+  const src = getAppLogoUrl(language);
+
   return (
     <img
-      src={logoNew}
-      alt={alt}
-      className={cn(variantClass[variant], "object-contain", className)}
+      key={src}
+      src={src}
+      alt={alt ?? t("توربو ERP", "Turbo ERP")}
+      className={cn(
+        variantClass[variant],
+        "object-contain transition-opacity duration-300 ease-out animate-in fade-in",
+        className,
+      )}
     />
   );
 }

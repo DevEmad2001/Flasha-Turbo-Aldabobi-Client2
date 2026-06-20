@@ -44,6 +44,11 @@ function isMobilePrintDevice(): boolean {
   return navigator.maxTouchPoints > 0 && window.innerWidth < 1024;
 }
 
+function isIOSDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+}
+
 function parsePrintHtml(html: string): { styles: string; body: string } {
   const styleBlocks: string[] = [];
   const styleRegex = /<style[^>]*>([\s\S]*?)<\/style>/gi;
@@ -142,6 +147,12 @@ function printViaMainWindow(html: string): boolean {
 
 /** Opens the print dialog without closing before the user finishes (print() is non-blocking). */
 export function openPrintDocument(html: string): void {
+  // iOS / iPhone PWA: main-window print often renders the app shell instead of the receipt.
+  if (isIOSDevice()) {
+    openPrintPopup(html);
+    return;
+  }
+
   if (isMobilePrintDevice()) {
     if (printViaMainWindow(html)) return;
     openPrintPopup(html);
