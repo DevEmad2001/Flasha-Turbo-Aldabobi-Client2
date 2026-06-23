@@ -396,24 +396,25 @@ export default function Customers() {
       </Dialog>
 
       <Dialog open={!!statementCustomer} onOpenChange={(open) => { if (!open) setStatementCustomer(null); }}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-3xl lg:max-w-4xl max-h-[90vh] overflow-y-auto overflow-x-hidden p-4 sm:p-6">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <FileText size={20} />
-              {t("كشف حساب", "Account Statement")} — {statementCustomer?.name}
+            <DialogTitle className="flex items-center gap-2 text-start">
+              <FileText size={20} className="shrink-0" />
+              <span className="truncate">{t("كشف حساب", "Account Statement")} — {statementCustomer?.name}</span>
             </DialogTitle>
           </DialogHeader>
 
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-              <div className="flex-1">
+          <div className="space-y-4 min-w-0">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-3">
+              <div className="flex-1 min-w-[140px]">
                 <Label className="text-xs">{t("من تاريخ", "From date")}</Label>
                 <Input type="date" value={stmtDateFrom} onChange={(e) => setStmtDateFrom(e.target.value)} />
               </div>
-              <div className="flex-1">
+              <div className="flex-1 min-w-[140px]">
                 <Label className="text-xs">{t("إلى تاريخ", "To date")}</Label>
                 <Input type="date" value={stmtDateTo} onChange={(e) => setStmtDateTo(e.target.value)} />
               </div>
+              <div className="flex flex-wrap items-center gap-2 sm:ms-auto">
               {(stmtDateFrom || stmtDateTo) && (
                 <Button variant="ghost" size="sm" onClick={() => { setStmtDateFrom(""); setStmtDateTo(""); }}>
                   {t("إلغاء الفلتر", "Clear")}
@@ -422,6 +423,7 @@ export default function Customers() {
               <Button
                 onClick={exportStatement}
                 variant="outline"
+                size="sm"
                 className="gap-2"
                 disabled={!statement || statement.transactions.length === 0}
               >
@@ -430,12 +432,14 @@ export default function Customers() {
               </Button>
               <Button
                 onClick={printStatement}
+                size="sm"
                 className="gap-2"
                 disabled={!statement}
               >
                 <Printer size={16} />
                 {t("طباعة كشف", "Print Statement")}
               </Button>
+              </div>
             </div>
 
             {stmtLoading ? (
@@ -463,8 +467,8 @@ export default function Customers() {
                   </div>
                 </div>
 
-                <div className="rounded-lg border overflow-hidden hidden md:block">
-                  <Table>
+                <div className="rounded-lg border overflow-x-auto hidden md:block">
+                  <Table className="min-w-[640px]">
                     <TableHeader>
                       <TableRow>
                         <TableHead>{t("التاريخ", "Date")}</TableHead>
