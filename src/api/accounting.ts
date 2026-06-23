@@ -142,12 +142,26 @@ export interface DashboardInventoryItem {
 
 export type LedgerSaleType = 'normal' | 'external' | 'transfer';
 
+export interface LedgerSaleItem {
+  productId: string;
+  productName: string;
+  quantity: number;
+  price: number;
+  cost?: number;
+}
+
 export interface LedgerSaleLine {
   id: string;
   total: number;
+  grossTotal?: number;
   date: string;
+  customerId?: string;
   customerName?: string;
+  customerPhone?: string;
+  customerShopName?: string;
+  paymentMethod?: string;
   type: LedgerSaleType;
+  items?: LedgerSaleItem[];
 }
 
 export interface LedgerExpenseLine {
@@ -157,6 +171,15 @@ export interface LedgerExpenseLine {
   category: string;
   date: string;
   employeeId: string;
+  employeeName?: string;
+  notes?: string;
+}
+
+export interface LedgerReturnItem {
+  invoiceId?: string;
+  productId: string;
+  productName: string;
+  quantity: number;
 }
 
 export interface LedgerReturnLine {
@@ -165,6 +188,9 @@ export interface LedgerReturnLine {
   date: string;
   returnType: string;
   employeeId: string;
+  invoiceId?: string;
+  customerName?: string;
+  items?: LedgerReturnItem[];
 }
 
 export interface AccountLedger {

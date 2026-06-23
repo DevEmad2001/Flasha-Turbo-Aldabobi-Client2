@@ -49,17 +49,26 @@ interface UiSale {
   id: string;
   invoiceNumber: string;
   amount: number;
+  grossTotal: number;
   type: SaleTypeUi;
   date: string;
+  customerId?: string;
   customerName?: string;
+  customerPhone?: string;
+  customerShopName?: string;
+  paymentMethod?: string;
+  items: Array<{ productName: string; quantity: number; price: number; lineTotal: number }>;
 }
 
 interface UiExpense {
   id: string;
   description: string;
+  category: string;
   amount: number;
   type: "expense" | "external_purchase";
   date: string;
+  employeeName?: string;
+  notes?: string;
 }
 
 interface UiReturn {
@@ -68,6 +77,9 @@ interface UiReturn {
   amount: number;
   reason: string;
   date: string;
+  invoiceId?: string;
+  customerName?: string;
+  items: Array<{ productName: string; quantity: number; invoiceId?: string }>;
 }
 
 interface UiAccount {
@@ -91,9 +103,20 @@ function mapSales(lines: LedgerSaleLine[] | undefined): UiSale[] {
     id: r.id,
     invoiceNumber: `#${r.id}`,
     amount: r.total,
+    grossTotal: r.grossTotal ?? r.total,
     type: r.type === "external" || r.type === "transfer" ? r.type : "normal",
     date: r.date ?? "",
+    customerId: r.customerId,
     customerName: r.customerName,
+    customerPhone: r.customerPhone,
+    customerShopName: r.customerShopName,
+    paymentMethod: r.paymentMethod,
+    items: (r.items ?? []).map((it) => ({
+      productName: it.productName,
+      quantity: it.quantity,
+      price: it.price,
+      lineTotal: Math.round((it.quantity * it.price) * 100) / 100,
+    })),
   }));
 }
 
@@ -104,10 +127,13 @@ function mapExpenses(lines: LedgerExpenseLine[] | undefined): UiExpense[] {
       /شراء خارجي|external|مشتريات خارجية/i.test(join) ? "external_purchase" : "expense";
     return {
       id: e.id,
-      description: join || "—",
+      description: e.description || join || "—",
+      category: e.category || "",
       amount: e.amount,
       type: ext,
       date: e.date ?? "",
+      employeeName: e.employeeName,
+      notes: e.notes,
     };
   });
 }
@@ -119,6 +145,13 @@ function mapReturns(lines: LedgerReturnLine[] | undefined): UiReturn[] {
     amount: r.amount,
     reason: r.returnType || "—",
     date: r.date ?? "",
+    invoiceId: r.invoiceId,
+    customerName: r.customerName,
+    items: (r.items ?? []).map((it) => ({
+      productName: it.productName,
+      quantity: it.quantity,
+      invoiceId: it.invoiceId,
+    })),
   }));
 }
 
@@ -234,11 +267,15 @@ function buildAccountingExportSheets(options: {
 
   const salesHeaders = [
     label("الحساب", "Account"),
+    label("رقم الفاتورة", "Invoice #"),
     label("التاريخ", "Date"),
-    label("الفاتورة", "Invoice"),
-    label("العميل", "Customer"),
+    label("اسم العميل", "Customer"),
+    label("هاتف العميل", "Phone"),
+    label("المحل", "Shop"),
+    label("طريقة الدفع", "Payment"),
     label("النوع", "Type"),
-    label(`المبلغ (${currency})`, `Amount (${currency})`),
+    label(`إجمالي الفاتورة (${currency})`, `Invoice total (${currency})`),
+    label(`صافي بعد المرتجع (${currency})`, `Net after returns (${currency})`),
   ];
   const salesRows: (string | number)[][] = [
     [],
@@ -247,20 +284,55 @@ function buildAccountingExportSheets(options: {
     salesHeaders,
     ...allSales.map((s) => [
       s.account,
-      excelDate(s.date),
       s.invoiceNumber,
+      excelDate(s.date),
       s.customerName || "—",
+      s.customerPhone || "—",
+      s.customerShopName || "—",
+      s.paymentMethod || "—",
       saleTypeLabel(s.type, (ar, en) => (isAr ? ar : en)),
+      money(s.grossTotal),
       money(s.amount),
     ]),
     [],
-    [label("الإجمالي", "Total"), "", "", "", "", money(allSales.reduce((s, x) => s + x.amount, 0))],
+    [label("الإجمالي (صافي)", "Total (net)"), "", "", "", "", "", "", "", "", money(allSales.reduce((s, x) => s + x.amount, 0))],
+  ];
+
+  const saleItemRows: (string | number)[][] = [
+    [],
+    [label("تفاصيل أصناف المبيعات", "Sale line items")],
+    [],
+    [
+      label("الحساب", "Account"),
+      label("رقم الفاتورة", "Invoice #"),
+      label("التاريخ", "Date"),
+      label("العميل", "Customer"),
+      label("المنتج", "Product"),
+      label("الكمية", "Qty"),
+      label(`سعر الوحدة (${currency})`, `Unit price (${currency})`),
+      label(`إجمالي السطر (${currency})`, `Line total (${currency})`),
+    ],
+    ...allSales.flatMap((s) =>
+      (s.items?.length ? s.items : [{ productName: "—", quantity: 0, price: 0, lineTotal: 0 }]).map((it) => [
+        s.account,
+        s.invoiceNumber,
+        excelDate(s.date),
+        s.customerName || "—",
+        it.productName,
+        it.quantity,
+        money(it.price),
+        money(it.lineTotal),
+      ])
+    ),
   ];
 
   const expenseHeaders = [
     label("الحساب", "Account"),
     label("التاريخ", "Date"),
+    label("الفئة", "Category"),
     label("الوصف", "Description"),
+    label("الملاحظات", "Notes"),
+    label("الموظف", "Employee"),
     label("النوع", "Type"),
     label(`المبلغ (${currency})`, `Amount (${currency})`),
   ];
@@ -272,19 +344,24 @@ function buildAccountingExportSheets(options: {
     ...allExpenses.map((e) => [
       e.account,
       excelDate(e.date),
+      e.category || "—",
       e.description,
+      e.notes || "—",
+      e.employeeName || "—",
       expenseTypeLabel(e.type, (ar, en) => (isAr ? ar : en)),
       money(e.amount),
     ]),
     [],
-    [label("الإجمالي", "Total"), "", "", "", money(allExpenses.reduce((s, x) => s + x.amount, 0))],
+    [label("الإجمالي", "Total"), "", "", "", "", "", "", money(allExpenses.reduce((s, x) => s + x.amount, 0))],
   ];
 
   const returnHeaders = [
     label("الحساب", "Account"),
+    label("رقم المرتجع", "Return #"),
     label("التاريخ", "Date"),
-    label("الرقم", "Number"),
-    label("السبب", "Reason"),
+    label("فاتورة مرتبطة", "Linked invoice"),
+    label("العميل", "Customer"),
+    label("السبب / النوع", "Reason / type"),
     label(`المبلغ (${currency})`, `Amount (${currency})`),
   ];
   const returnRows: (string | number)[][] = [
@@ -294,13 +371,41 @@ function buildAccountingExportSheets(options: {
     returnHeaders,
     ...allReturns.map((r) => [
       r.account,
-      excelDate(r.date),
       r.returnNumber,
+      excelDate(r.date),
+      r.invoiceId ? `#${r.invoiceId}` : "—",
+      r.customerName || "—",
       r.reason,
       money(r.amount),
     ]),
     [],
-    [label("الإجمالي", "Total"), "", "", "", money(allReturns.reduce((s, x) => s + x.amount, 0))],
+    [label("الإجمالي", "Total"), "", "", "", "", "", money(allReturns.reduce((s, x) => s + x.amount, 0))],
+  ];
+
+  const returnItemRows: (string | number)[][] = [
+    [],
+    [label("تفاصيل أصناف المرتجعات", "Return line items")],
+    [],
+    [
+      label("الحساب", "Account"),
+      label("رقم المرتجع", "Return #"),
+      label("فاتورة مرتبطة", "Linked invoice"),
+      label("التاريخ", "Date"),
+      label("العميل", "Customer"),
+      label("المنتج", "Product"),
+      label("الكمية", "Qty"),
+    ],
+    ...allReturns.flatMap((r) =>
+      (r.items?.length ? r.items : [{ productName: "—", quantity: 0, invoiceId: r.invoiceId }]).map((it) => [
+        r.account,
+        r.returnNumber,
+        it.invoiceId ? `#${it.invoiceId}` : r.invoiceId ? `#${r.invoiceId}` : "—",
+        excelDate(r.date),
+        r.customerName || "—",
+        it.productName,
+        it.quantity,
+      ])
+    ),
   ];
 
   const inventoryRows: (string | number)[][] = [
@@ -338,17 +443,27 @@ function buildAccountingExportSheets(options: {
     {
       name: label("المبيعات", "Sales"),
       rows: salesRows,
+      columnWidth: 18,
+    },
+    {
+      name: label("أصناف المبيعات", "Sale items"),
+      rows: saleItemRows,
       columnWidth: 20,
     },
     {
       name: label("المصروفات", "Expenses"),
       rows: expenseRows,
-      columnWidth: 24,
+      columnWidth: 22,
     },
     {
       name: label("المرتجعات", "Returns"),
       rows: returnRows,
-      columnWidth: 22,
+      columnWidth: 20,
+    },
+    {
+      name: label("أصناف المرتجعات", "Return items"),
+      rows: returnItemRows,
+      columnWidth: 20,
     },
   ];
 
@@ -495,7 +610,7 @@ function EmployeeDetailCard({
                   e.stopPropagation();
                   onExportExcel(account);
                 }}
-                title={t("تحميل Excel", "Download Excel")}
+                title={t("تصدير Excel تفصيلي لهذا الحساب", "Detailed Excel export for this account")}
               >
                 <Download size={16} />
               </Button>
@@ -1045,9 +1160,10 @@ export default function Accounting() {
             size="sm"
             className="h-8 gap-1.5 text-xs shrink-0"
             onClick={() => void exportFullAccountingExcel()}
+            title={t("تصدير تفصيلي لجميع الحسابات", "Detailed export for all accounts")}
           >
             <Download size={14} />
-            {t("تصدير Excel", "Export Excel")}
+            {t("تصدير الكل", "Export all")}
           </Button>
         </div>
       </div>
@@ -1172,7 +1288,7 @@ export default function Accounting() {
             {t("الجرد — المنتجات", "Inventory — products")}
           </CardTitle>
         </CardHeader>
-        <CardContent className="overflow-x-auto -mx-4 md:mx-0">
+        <CardContent className="overflow-x-auto -mx-4 md:mx-0 hidden md:block">
           <table className="w-full text-xs sm:text-sm">
             <thead>
               <tr className="bg-muted/40">
@@ -1205,6 +1321,37 @@ export default function Accounting() {
               )}
             </tbody>
           </table>
+        </CardContent>
+        <CardContent className="md:hidden space-y-2 px-4 pb-4">
+          {inventoryItems.length === 0 ? (
+            <p className="text-center py-6 text-muted-foreground text-sm">{t("لا بيانات", "No data")}</p>
+          ) : (
+            inventoryItems
+              .slice()
+              .sort((a, b) => a.name.localeCompare(b.name, "ar"))
+              .map((item) => {
+                const vu = inventoryValuationUnit(item);
+                return (
+                  <div key={item.id ?? item.name} className="rounded-lg border border-border/50 p-3 space-y-2">
+                    <p className="font-medium text-sm">{item.name}</p>
+                    <div className="grid grid-cols-3 gap-2 text-xs text-center">
+                      <div>
+                        <p className="text-[10px] text-muted-foreground">{t("الكمية", "Qty")}</p>
+                        <p className="font-semibold">{item.stock}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-muted-foreground">{t("التكلفة", "Cost")}</p>
+                        <p className="font-semibold text-amber-600">{fmt(item.costPrice)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-muted-foreground">{t("القيمة", "Value")}</p>
+                        <p className="font-semibold text-green-600">{fmt(vu * item.stock)}</p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+          )}
         </CardContent>
       </Card>
     </div>

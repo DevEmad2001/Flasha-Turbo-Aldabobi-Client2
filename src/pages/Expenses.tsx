@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, Search, Wallet, Calendar, DollarSign, TrendingDown, Trash2 } from "lucide-react";
+import { Plus, Search, Wallet, Calendar, DollarSign, TrendingDown, Trash2, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -22,7 +22,7 @@ import { Label } from "@/components/ui/label";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getExpenses, createExpense, deleteExpense, getExpenseCategories, type Expense } from "@/api/expenses";
+import { getExpenses, createExpense, updateExpense, deleteExpense, getExpenseCategories, type Expense } from "@/api/expenses";
 import { toast } from "@/hooks/use-toast";
 
 
@@ -88,6 +88,24 @@ export default function Expenses() {
     }
   });
 
+  const updateMutation = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: Partial<Omit<Expense, 'id'>> }) => updateExpense(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['expenses'] });
+      toast({ title: t("تم التحديث", "Updated"), description: t("تم تحديث المصروف بنجاح", "Expense updated successfully") });
+      setIsEditDialogOpen(false);
+      setEditingExpense(null);
+    },
+    onError: (error) => {
+      console.error(error);
+      toast({
+        title: t("خطأ", "Error"),
+        description: error instanceof Error ? error.message : t("حدث خطأ أثناء تحديث المصروف", "Error updating expense"),
+        variant: "destructive",
+      });
+    },
+  });
+
   const handleDeleteExpense = (id: string) => {
     if (confirm(t("هل أنت متأكد من حذف هذا المصروف؟", "Are you sure you want to delete this expense?"))) {
       deleteMutation.mutate(id);
@@ -97,6 +115,8 @@ export default function Expenses() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+  const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   
   const [newExpense, setNewExpense] = useState({
     category: "",
@@ -144,6 +164,34 @@ export default function Expenses() {
       notes: newExpense.notes || undefined,
     };
     createMutation.mutate(expense);
+  };
+
+  const openEditDialog = (expense: Expense) => {
+    setEditingExpense(expense);
+    setIsEditDialogOpen(true);
+  };
+
+  const handleUpdateExpense = () => {
+    if (!editingExpense || updateMutation.isPending) return;
+    const amt = parseFloat(String(editingExpense.amount)) || 0;
+    if (amt < 0) {
+      toast({ title: t("خطأ", "Error"), description: t("لا يمكن إدخال قيم سالبة", "Negative values are not allowed"), variant: "destructive" });
+      return;
+    }
+    if (!editingExpense.category || !editingExpense.description) {
+      toast({ title: t("خطأ", "Error"), description: t("يرجى تعبئة الحقول المطلوبة", "Please fill required fields"), variant: "destructive" });
+      return;
+    }
+    updateMutation.mutate({
+      id: editingExpense.id,
+      data: {
+        description: editingExpense.description,
+        amount: amt,
+        category: editingExpense.category,
+        date: editingExpense.date,
+        notes: editingExpense.notes || undefined,
+      },
+    });
   };
 
   const totalExpenses = filteredExpenses.reduce((acc, e) => acc + e.amount, 0);
@@ -203,6 +251,7 @@ export default function Expenses() {
             </div>
           </div>
         
+        {canCreateExpenses && (
         <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
           <DialogTrigger asChild>
             <Button className="gap-2">
@@ -280,6 +329,76 @@ export default function Expenses() {
                 {createMutation.isPending ? t("جاري الحفظ...", "Saving...") : t("تسجيل المصروف", "Register Expense")}
               </Button>
             </div>
+          </DialogContent>
+        </Dialog>
+        )}
+
+        <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>{t("تعديل المصروف", "Edit Expense")}</DialogTitle>
+            </DialogHeader>
+            {editingExpense && (
+              <div className="space-y-4 mt-4">
+                <div>
+                  <Label>{t("الفئة", "Category")}</Label>
+                  <Select
+                    value={editingExpense.category}
+                    onValueChange={(value) => setEditingExpense({ ...editingExpense, category: value })}
+                    disabled={isCategoriesLoading}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder={t("اختر الفئة", "Select Category")} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {categories.map((cat) => (
+                        <SelectItem key={cat.id} value={cat.nameAr}>
+                          {language === "ar" ? cat.nameAr : cat.nameEn}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label>{t("الوصف", "Description")}</Label>
+                  <Input
+                    value={editingExpense.description}
+                    onChange={(e) => setEditingExpense({ ...editingExpense, description: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label>{t("المبلغ", "Amount")} ({currency})</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={editingExpense.amount}
+                    onChange={(e) => setEditingExpense({ ...editingExpense, amount: parseFloat(clampNonNegative(e.target.value)) || 0 })}
+                  />
+                </div>
+                <div>
+                  <Label>{t("التاريخ", "Date")}</Label>
+                  <Input
+                    type="date"
+                    value={editingExpense.date?.slice(0, 10) || ""}
+                    onChange={(e) => setEditingExpense({ ...editingExpense, date: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label>{t("ملاحظات (اختياري)", "Notes (optional)")}</Label>
+                  <Textarea
+                    value={editingExpense.notes || ""}
+                    onChange={(e) => setEditingExpense({ ...editingExpense, notes: e.target.value })}
+                  />
+                </div>
+                <Button
+                  onClick={handleUpdateExpense}
+                  className="w-full"
+                  disabled={!editingExpense.category || !editingExpense.description || updateMutation.isPending}
+                >
+                  {updateMutation.isPending ? t("جاري الحفظ...", "Saving...") : t("حفظ التغييرات", "Save Changes")}
+                </Button>
+              </div>
+            )}
           </DialogContent>
         </Dialog>
       </div>
@@ -396,18 +515,32 @@ export default function Expenses() {
                 </div>
               </div>
               
-              <div className="text-left">
-                <p className="text-2xl font-bold text-destructive">{expense.amount} {currency}</p>
-                {(canSeeAllExpenses || String(expense.employeeId) === String(user?.id)) && canDeleteExpenses && (
-                  <Button 
-                    variant="ghost" 
-                    size="icon" 
-                    className="mt-2 text-destructive hover:text-destructive/90 hover:bg-destructive/10"
-                    onClick={() => handleDeleteExpense(expense.id)}
-                  >
-                    <Trash2 size={20} />
-                  </Button>
-                )}
+              <div className="flex items-center justify-between gap-2 text-left">
+                <p className="text-xl sm:text-2xl font-bold text-destructive">{expense.amount} {currency}</p>
+                <div className="flex items-center gap-1">
+                  {(canSeeAllExpenses || String(expense.employeeId) === String(user?.id)) && canEditExpenses && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-primary hover:text-primary/90 hover:bg-primary/10"
+                      onClick={() => openEditDialog(expense)}
+                      title={t("تعديل", "Edit")}
+                    >
+                      <Pencil size={18} />
+                    </Button>
+                  )}
+                  {(canSeeAllExpenses || String(expense.employeeId) === String(user?.id)) && canDeleteExpenses && (
+                    <Button 
+                      variant="ghost" 
+                      size="icon" 
+                      className="text-destructive hover:text-destructive/90 hover:bg-destructive/10"
+                      onClick={() => handleDeleteExpense(expense.id)}
+                      title={t("حذف", "Delete")}
+                    >
+                      <Trash2 size={18} />
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
 

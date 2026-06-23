@@ -6565,7 +6565,9 @@ app.get('/accounting/dashboard', (req, res) => {
               const allSalesSql = isSqlServer
                 ? `SELECT s.id,
                     s.total - COALESCE(ret.retTotal, 0) as total,
-                    s.createdAt, s.employeeId, s.customerName,
+                    s.total as grossTotal,
+                    s.createdAt, s.employeeId, s.customerId, s.customerName, s.paymentMethod,
+                    c.phone as customerPhone, c.shopName as customerShopName,
                     CASE
                       WHEN EXISTS (
                         SELECT 1
@@ -6588,6 +6590,7 @@ app.get('/accounting/dashboard', (req, res) => {
                       ELSE 'normal'
                     END AS saleType
                   FROM sales s
+                  LEFT JOIN customers c ON CAST(c.id AS TEXT) = CAST(s.customerId AS TEXT)
                   OUTER APPLY (
                     SELECT SUM(src.lineAmount) as retTotal
                     FROM (
@@ -6608,8 +6611,10 @@ app.get('/accounting/dashboard', (req, res) => {
                       LEFT JOIN products p ON (CAST(ri.productId AS TEXT) NOT LIKE 'ext:%') AND CAST(p.id AS TEXT) = CAST(ri.productId AS TEXT)
                       LEFT JOIN external_purchases ep ON CAST(ri.productId AS TEXT) LIKE 'ext:%' AND CAST(ep.id AS TEXT) = TRIM(REPLACE(CAST(ri.productId AS TEXT), 'ext:', ''))
                       WHERE CAST(ri.invoiceId AS TEXT) = CAST(s.id AS TEXT) AND (r.status = 'مقبول' OR r.status = 'مقبول – تم الإخراج')
-                    ), 0) as total, 
-                    s.createdAt, s.employeeId, s.customerName,
+                    ), 0) as total,
+                    s.total as grossTotal,
+                    s.createdAt, s.employeeId, s.customerId, s.customerName, s.paymentMethod,
+                    c.phone as customerPhone, c.shopName as customerShopName,
                     CASE
                       WHEN EXISTS (
                         SELECT 1
@@ -6632,8 +6637,9 @@ app.get('/accounting/dashboard', (req, res) => {
                       ELSE 'normal'
                     END AS saleType
                     FROM sales s
+                    LEFT JOIN customers c ON CAST(c.id AS TEXT) = CAST(s.customerId AS TEXT)
                     WHERE ${salesDateFilter.filter} ${statusFilter}`;
-              const expenseLinesSql = `SELECT e.id, e.amount, e.description, e.category, e.date, e.employeeId
+              const expenseLinesSql = `SELECT e.id, e.amount, e.description, e.category, e.date, e.employeeId, e.notes, e.employeeName
                 FROM expenses e
                 WHERE ${expensesDateFilter.filter}`;
               const returnLinesSql = isSqlServer
@@ -6666,6 +6672,58 @@ app.get('/accounting/dashboard', (req, res) => {
                 run(returnLinesSql, returnsDateFilter.params),
               ])
                 .then(([allSales, expenseLines, returnLines]) => {
+                  const saleIds = (allSales || []).map((s) => s.id).filter(Boolean);
+                  const returnIds = (returnLines || []).map((r) => r.id).filter(Boolean);
+
+                  const fetchSaleItems = () => {
+                    if (saleIds.length === 0) return Promise.resolve([]);
+                    const ph = saleIds.map(() => '?').join(',');
+                    return run(
+                      `SELECT saleId, productId, productName, quantity, price, cost FROM sale_items WHERE saleId IN (${ph}) ORDER BY saleId, id`,
+                      saleIds
+                    );
+                  };
+
+                  const fetchReturnItems = () => {
+                    if (returnIds.length === 0) return Promise.resolve([]);
+                    const ph = returnIds.map(() => '?').join(',');
+                    return run(
+                      `SELECT returnId, invoiceId, productId, productName, quantity FROM return_items WHERE returnId IN (${ph}) ORDER BY returnId, id`,
+                      returnIds
+                    );
+                  };
+
+                  return Promise.all([fetchSaleItems(), fetchReturnItems()]).then(([saleItems, returnItems]) => {
+                  const saleItemsBySale = {};
+                  (saleItems || []).forEach((it) => {
+                    const sid = String(it.saleId);
+                    if (!saleItemsBySale[sid]) saleItemsBySale[sid] = [];
+                    saleItemsBySale[sid].push({
+                      productId: it.productId != null ? String(it.productId) : '',
+                      productName: it.productName || '',
+                      quantity: Number(it.quantity) || 0,
+                      price: Number(it.price) || 0,
+                      cost: Number(it.cost) || 0,
+                    });
+                  });
+
+                  const returnItemsByReturn = {};
+                  (returnItems || []).forEach((it) => {
+                    const rid = String(it.returnId);
+                    if (!returnItemsByReturn[rid]) returnItemsByReturn[rid] = [];
+                    returnItemsByReturn[rid].push({
+                      invoiceId: it.invoiceId != null ? String(it.invoiceId) : '',
+                      productId: it.productId != null ? String(it.productId) : '',
+                      productName: it.productName || '',
+                      quantity: Number(it.quantity) || 0,
+                    });
+                  });
+
+                  const salesById = {};
+                  (allSales || []).forEach((s) => {
+                    salesById[String(s.id)] = s;
+                  });
+
                   const isAdminEmployee = (employeeId) =>
                     employeeId == null ||
                     String(employeeId).trim() === "" ||
@@ -6680,9 +6738,15 @@ app.get('/accounting/dashboard', (req, res) => {
                     return (rows || []).map((s) => ({
                       id: String(s.id),
                       total: Number(s.total) || 0,
+                      grossTotal: Number(s.grossTotal ?? s.total) || 0,
                       date: s.createdAt || "",
+                      customerId: s.customerId != null ? String(s.customerId) : "",
                       customerName: s.customerName || "",
+                      customerPhone: s.customerPhone || "",
+                      customerShopName: s.customerShopName || "",
+                      paymentMethod: s.paymentMethod || "",
                       type: s.saleType === "external" || s.saleType === "transfer" ? s.saleType : "normal",
+                      items: saleItemsBySale[String(s.id)] || [],
                     }));
                   }
 
@@ -6694,17 +6758,28 @@ app.get('/accounting/dashboard', (req, res) => {
                       category: e.category || "",
                       date: e.date || "",
                       employeeId: e.employeeId != null ? String(e.employeeId) : "",
+                      employeeName: e.employeeName || "",
+                      notes: e.notes || "",
                     }));
                   }
 
                   function mapReturnRows(rows) {
-                    return (rows || []).map((r) => ({
-                      id: String(r.id),
-                      amount: Number(r.amount) || 0,
-                      date: r.date || "",
-                      returnType: r.returnType || "",
-                      employeeId: r.employeeId != null ? String(r.employeeId) : "",
-                    }));
+                    return (rows || []).map((r) => {
+                      const rid = String(r.id);
+                      const items = returnItemsByReturn[rid] || [];
+                      const invoiceId = items.find((it) => it.invoiceId)?.invoiceId || "";
+                      const linkedSale = invoiceId ? salesById[invoiceId] : null;
+                      return {
+                        id: rid,
+                        amount: Number(r.amount) || 0,
+                        date: r.date || "",
+                        returnType: r.returnType || "",
+                        employeeId: r.employeeId != null ? String(r.employeeId) : "",
+                        invoiceId,
+                        customerName: linkedSale?.customerName || "",
+                        items,
+                      };
+                    });
                   }
 
                   const adminSalesLedger = mapSaleRows(
@@ -6818,6 +6893,7 @@ app.get('/accounting/dashboard', (req, res) => {
                   }).catch((err) => {
                   res.status(500).json({ error: err.message });
                   });
+                  }); // sale/return items fetch
                 })
                 .catch((err) => {
                   console.error("Accounting dashboard ledger error:", err);

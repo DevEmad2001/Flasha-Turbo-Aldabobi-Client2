@@ -37,6 +37,17 @@ export const createExpense = async (expense: Omit<Expense, 'id'>): Promise<Expen
   return response.json();
 };
 
+// PUT /expenses/:id
+export const updateExpense = async (id: string, expense: Partial<Omit<Expense, 'id'>>): Promise<Expense> => {
+  const response = await fetch(`${API_BASE_URL}/expenses/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(expense),
+  });
+  if (!response.ok) throw new Error('Failed to update expense');
+  return response.json();
+};
+
 // DELETE /expenses/:id
 export const deleteExpense = async (id: string): Promise<void> => {
   const response = await fetch(`${API_BASE_URL}/expenses/${id}`, { method: 'DELETE' });

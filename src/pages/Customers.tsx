@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Plus, Search, Edit, Trash2, Users, FileText, FileDown, Printer, Eye, ChevronLeft, ChevronRight } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { Plus, Search, Edit, Trash2, Users, FileText, FileDown, Printer, Eye, ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -19,6 +20,7 @@ import { exportExcelFile } from "@/lib/exportExcel";
 import { mapApiSaleToPrint, printCustomerStatement, printSaleInvoice } from "@/lib/printSaleInvoice";
 import { useToast } from "@/hooks/use-toast";
 import PageWrapper from "@/components/PageWrapper";
+import { Badge } from "@/components/ui/badge";
 import {
   Table,
   TableBody,
@@ -33,6 +35,7 @@ export default function Customers() {
   const { user, hasPermission } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
 
   const isAdmin = user?.role === 'admin' || user?.role === 'مدير النظام';
   const canCreate = isAdmin || hasPermission('manage_customers') || hasPermission('create_customers');
@@ -191,6 +194,12 @@ export default function Customers() {
     const next = currentInvoiceIndex + direction;
     if (next < 0 || next >= uniqueInvoiceIds.length) return;
     void openInvoice(uniqueInvoiceIds[next]);
+  };
+
+  const openInvoiceInSales = (invoiceId: string) => {
+    if (!invoiceId) return;
+    setStatementCustomer(null);
+    navigate(`/sales?saleId=${encodeURIComponent(invoiceId)}`);
   };
 
   const exportStatement = async () => {
@@ -454,7 +463,7 @@ export default function Customers() {
                   </div>
                 </div>
 
-                <div className="rounded-lg border overflow-hidden">
+                <div className="rounded-lg border overflow-hidden hidden md:block">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -482,15 +491,22 @@ export default function Customers() {
                             <TableCell>{trx.description}</TableCell>
                             <TableCell>
                               {trx.invoiceId ? (
-                                <Button
-                                  type="button"
-                                  variant="link"
-                                  size="sm"
-                                  className="h-auto p-0 text-primary"
-                                  onClick={() => void openInvoice(trx.invoiceId)}
-                                >
-                                  #{trx.invoiceId}
-                                </Button>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <Button
+                                    type="button"
+                                    variant="link"
+                                    size="sm"
+                                    className="h-auto p-0 text-primary"
+                                    onClick={() => void openInvoice(trx.invoiceId)}
+                                  >
+                                    #{trx.invoiceId}
+                                  </Button>
+                                  {trx.type === "invoice" && trx.debit > 0 && (
+                                    <span className="text-xs text-muted-foreground">
+                                      ({formatMoney(trx.debit)})
+                                    </span>
+                                  )}
+                                </div>
                               ) : (
                                 "—"
                               )}
@@ -507,6 +523,101 @@ export default function Customers() {
                       )}
                     </TableBody>
                   </Table>
+                </div>
+
+                <div className="md:hidden space-y-3">
+                  {statement.transactions.length === 0 ? (
+                    <p className="text-center py-8 text-muted-foreground text-sm">
+                      {t("لا توجد حركات في هذه الفترة", "No transactions in this period")}
+                    </p>
+                  ) : (
+                    statement.transactions.map((trx, idx) => (
+                      <div key={idx} className="rounded-xl border border-border/60 bg-card p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-xs text-muted-foreground">{t("التاريخ", "Date")}</p>
+                            <p className="font-medium text-sm">
+                              {trx.date ? new Date(trx.date).toLocaleDateString() : "—"}
+                            </p>
+                          </div>
+                          <Badge variant="outline" className="text-[10px] shrink-0">
+                            {trx.type === "invoice" ? t("فاتورة", "Invoice") : t("دفعة", "Payment")}
+                          </Badge>
+                        </div>
+
+                        <div>
+                          <p className="text-xs text-muted-foreground">{t("البيان", "Description")}</p>
+                          <p className="text-sm">{trx.description}</p>
+                        </div>
+
+                        {trx.invoiceId && (
+                          <div className="rounded-lg bg-muted/40 p-3 space-y-2">
+                            <div className="grid grid-cols-2 gap-2 text-sm">
+                              <div>
+                                <p className="text-[10px] text-muted-foreground">{t("رقم الفاتورة", "Invoice #")}</p>
+                                <p className="font-mono font-semibold">#{trx.invoiceId}</p>
+                              </div>
+                              <div>
+                                <p className="text-[10px] text-muted-foreground">{t("تاريخ الفاتورة", "Invoice date")}</p>
+                                <p>{trx.date ? new Date(trx.date).toLocaleDateString() : "—"}</p>
+                              </div>
+                              {trx.type === "invoice" && trx.debit > 0 && (
+                                <div className="col-span-2">
+                                  <p className="text-[10px] text-muted-foreground">{t("قيمة الفاتورة", "Invoice amount")}</p>
+                                  <p className="font-bold text-destructive">{formatMoney(trx.debit)}</p>
+                                </div>
+                              )}
+                              {trx.paymentMethod && (
+                                <div className="col-span-2">
+                                  <p className="text-[10px] text-muted-foreground">{t("طريقة الدفع", "Payment")}</p>
+                                  <p>{payMethodLabel(trx.paymentMethod)}</p>
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="gap-1 h-8 text-xs"
+                                onClick={() => void openInvoice(trx.invoiceId)}
+                              >
+                                <Eye size={14} />
+                                {t("عرض التفاصيل", "View details")}
+                              </Button>
+                              {trx.type === "invoice" && (
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  className="gap-1 h-8 text-xs"
+                                  onClick={() => openInvoiceInSales(trx.invoiceId)}
+                                >
+                                  <ExternalLink size={14} />
+                                  {t("فتح في المبيعات", "Open in Sales")}
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-border/40 text-center text-xs">
+                          <div>
+                            <p className="text-muted-foreground">{t("مدين", "Debit")}</p>
+                            <p className="font-semibold text-destructive">{trx.debit ? formatMoney(trx.debit) : "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-muted-foreground">{t("دائن", "Credit")}</p>
+                            <p className="font-semibold text-green-600">{trx.credit ? formatMoney(trx.credit) : "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-muted-foreground">{t("الرصيد", "Balance")}</p>
+                            <p className="font-semibold">{formatMoney(trx.balance)}</p>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
                 </div>
               </>
             ) : null}
@@ -606,6 +717,15 @@ export default function Customers() {
                     </Button>
                   </>
                 )}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="gap-2"
+                  onClick={() => viewingInvoiceId && openInvoiceInSales(viewingInvoiceId)}
+                >
+                  <ExternalLink size={16} />
+                  {t("فتح في المبيعات", "Open in Sales")}
+                </Button>
                 <Button type="button" className="gap-2 ms-auto" onClick={printViewingInvoice}>
                   <Printer size={16} />
                   {t("طباعة الفاتورة", "Print Invoice")}
@@ -626,7 +746,7 @@ export default function Customers() {
         />
       </div>
 
-      <div className="rounded-lg border border-border overflow-hidden">
+      <div className="rounded-lg border border-border overflow-hidden hidden md:block">
         <Table>
           <TableHeader>
             <TableRow>
@@ -682,6 +802,61 @@ export default function Customers() {
             )}
           </TableBody>
         </Table>
+      </div>
+
+      <div className="md:hidden space-y-3">
+        {filteredCustomers.length === 0 ? (
+          <p className="text-center py-12 text-muted-foreground">{t("لا يوجد عملاء", "No customers found")}</p>
+        ) : (
+          filteredCustomers.map((customer, idx) => (
+            <div key={customer.id} className="rounded-xl border border-border/60 bg-card p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-xs text-muted-foreground">#{idx + 1}</p>
+                  <p className="font-semibold text-base">{customer.name}</p>
+                  {customer.shopName && (
+                    <p className="text-sm text-muted-foreground">{customer.shopName}</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 text-primary"
+                    title={t("كشف حساب", "Account Statement")}
+                    onClick={() => openStatement(customer)}
+                  >
+                    <FileText size={16} />
+                  </Button>
+                  {canEdit && (
+                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEditDialog(customer)}>
+                      <Edit size={16} />
+                    </Button>
+                  )}
+                  {canDelete && (
+                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => handleDelete(customer.id, customer.name)}>
+                      <Trash2 size={16} />
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                <div>
+                  <p className="text-[10px] text-muted-foreground">{t("رقم الهاتف", "Phone")}</p>
+                  <p dir="ltr">{customer.phone}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-muted-foreground">{t("إجمالي المشتريات", "Total Purchases")}</p>
+                  <p className="font-medium">{customer.totalPurchases ?? 0}</p>
+                </div>
+                <div className="col-span-2">
+                  <p className="text-[10px] text-muted-foreground">{t("آخر شراء", "Last Purchase")}</p>
+                  <p>{customer.lastPurchaseDate || "—"}</p>
+                </div>
+              </div>
+            </div>
+          ))
+        )}
       </div>
     </PageWrapper>
   );
