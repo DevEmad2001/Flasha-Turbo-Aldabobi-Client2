@@ -912,17 +912,8 @@ export default function Sales() {
     return formatMoney(total);
   };
 
-  const getEffectiveTotal = () => {
-    if (manualTotal && parseFloat(manualTotal) > 0) {
-      return formatMoney(parseFloat(manualTotal));
-    }
-    return calculateTotal();
-  };
-
-  const getSubtotalNumeric = () => {
-    if (manualTotal && parseFloat(manualTotal) > 0) {
-      return Math.round(parseFloat(manualTotal) * 100) / 100;
-    }
+  /** Sum of line items — always reflects qty × price changes */
+  const getItemsSubtotalNumeric = () => {
     const raw = selectedItems.reduce((acc, item) => {
       const itemTotal = (Number(item.sellingPrice) || 0) * (Number(item.quantity) || 0);
       return acc + (isNaN(itemTotal) ? 0 : itemTotal);
@@ -930,8 +921,22 @@ export default function Sales() {
     return Math.round(raw * 100) / 100;
   };
 
+  /** Base total before discount: manual override if set, otherwise line items */
+  const getBaseTotalBeforeDiscount = () => {
+    const manual = manualTotal.trim();
+    const manualNum = manual !== "" ? parseFloat(manual) : NaN;
+    if (!Number.isNaN(manualNum) && manualNum > 0) {
+      return Math.round(manualNum * 100) / 100;
+    }
+    return getItemsSubtotalNumeric();
+  };
+
+  const getEffectiveTotal = () => formatMoney(getBaseTotalBeforeDiscount());
+
+  const getSubtotalNumeric = () => getItemsSubtotalNumeric();
+
   const applyDiscountPercent = (pct: number) => {
-    const subtotal = getSubtotalNumeric();
+    const subtotal = getBaseTotalBeforeDiscount();
     const p = Math.min(100, Math.max(0, Number(pct) || 0));
     const amt = subtotal > 0 ? Math.round(subtotal * (p / 100) * 100) / 100 : 0;
     setDiscountPercentage(p);
@@ -939,7 +944,7 @@ export default function Sales() {
   };
 
   const applyDiscountAmount = (rawAmount: number) => {
-    const subtotal = getSubtotalNumeric();
+    const subtotal = getBaseTotalBeforeDiscount();
     const capped = Math.min(Math.max(0, Number(rawAmount) || 0), subtotal > 0 ? subtotal : Math.max(0, Number(rawAmount) || 0));
     const pct = subtotal > 0 ? Math.round((capped / subtotal) * 10000) / 100 : 0;
     setDiscountAmountJod(String(capped));
@@ -947,6 +952,23 @@ export default function Sales() {
   };
 
   const getProductPrice = (product: typeof products[0]) => Number(product.sellPrice) || 0;
+
+  // Recalculate discount when line items or manual total change (not when user edits discount fields)
+  useEffect(() => {
+    const base = getBaseTotalBeforeDiscount();
+    const pct = Number(discountPercentage) || 0;
+    if (pct > 0) {
+      const amt = base > 0 ? Math.round(base * (pct / 100) * 100) / 100 : 0;
+      setDiscountAmountJod(String(amt));
+      return;
+    }
+    const amt = Math.round((parseFloat(discountAmountJod) || 0) * 100) / 100;
+    if (amt > 0 && base > 0 && amt > base) {
+      setDiscountAmountJod(String(base));
+      setDiscountPercentage(100);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync only on cart/manual-total changes
+  }, [selectedItems, manualTotal]);
 
   const handleAddSale = async () => {
     if (isSaleSubmitting || createSaleMutation.isPending || updateSaleMutation.isPending) return;
@@ -980,7 +1002,7 @@ export default function Sales() {
       customerName = customer.name;
     }
 
-    let total = getEffectiveTotal();
+    let total = getBaseTotalBeforeDiscount();
     const orig = editingSaleId ? apiSales.find((s) => String(s.id) === String(editingSaleId)) : undefined;
     if (editingSaleId && orig && invoiceHasAcceptedReturn(editingSaleId)) {
       total = adjustedSaleTotals(
@@ -1777,7 +1799,7 @@ export default function Sales() {
     setSelectedCategories(catsFromLines);
 
     setSelectedItems(lineItems);
-    setManualTotal(String(sale.total ?? ""));
+    setManualTotal("");
 
     if (lineItems.length === 0) {
       toast({
@@ -2319,10 +2341,11 @@ export default function Sales() {
                     })}
                     {(() => {
                       try {
-                        const effTotal = getSubtotalNumeric();
+                        const effTotal = getItemsSubtotalNumeric();
+                        const baseTotal = getBaseTotalBeforeDiscount();
                         const pct = Math.min(100, Math.max(0, Number(discountPercentage)));
                         const discAmt = Math.round((parseFloat(discountAmountJod) || 0) * 100) / 100;
-                        const finalT = Math.round((effTotal - discAmt) * 100) / 100;
+                        const finalT = Math.round((baseTotal - discAmt) * 100) / 100;
                         return (
                           <div className="pt-3 mt-3 border-t border-border space-y-2">
                             <div className="flex items-center justify-between">
@@ -2481,9 +2504,10 @@ export default function Sales() {
                       />
                       {paidAmount && (() => {
                         try {
-                          const effTotal = getSubtotalNumeric();
+                          const effTotal = getItemsSubtotalNumeric();
+                          const baseTotal = getBaseTotalBeforeDiscount();
                           const discAmt = Math.round((parseFloat(discountAmountJod) || 0) * 100) / 100;
-                          const finalTotalVal = Math.round((effTotal - discAmt) * 100) / 100;
+                          const finalTotalVal = Math.round((baseTotal - discAmt) * 100) / 100;
                           return (
                             <p className="text-xs text-muted-foreground mt-1">
                               المتبقي: <span className="font-semibold text-warning">{finalTotalVal - parseFloat(paidAmount)} د.أ</span>
