@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, Search, Edit, Trash2, Users, FileText, FileDown } from "lucide-react";
+import { Plus, Search, Edit, Trash2, Users, FileText, FileDown, Printer, Eye, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -14,7 +14,9 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getCustomers, createCustomer, updateCustomer, deleteCustomer, getCustomerStatement, type Customer, type CustomerStatement } from "@/api/customers";
+import { getSale, type Sale } from "@/api/sales";
 import { exportExcelFile } from "@/lib/exportExcel";
+import { mapApiSaleToPrint, printCustomerStatement, printSaleInvoice } from "@/lib/printSaleInvoice";
 import { useToast } from "@/hooks/use-toast";
 import PageWrapper from "@/components/PageWrapper";
 import {
@@ -92,6 +94,9 @@ export default function Customers() {
   const [statementCustomer, setStatementCustomer] = useState<Customer | null>(null);
   const [stmtDateFrom, setStmtDateFrom] = useState("");
   const [stmtDateTo, setStmtDateTo] = useState("");
+  const [viewingInvoiceId, setViewingInvoiceId] = useState<string | null>(null);
+  const [viewingSale, setViewingSale] = useState<Sale | null>(null);
+  const [invoiceLoading, setInvoiceLoading] = useState(false);
 
   const {
     data: statement,
@@ -115,6 +120,78 @@ export default function Customers() {
 
   const formatMoney = (n: number) =>
     `${(Math.round((Number(n) || 0) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  const payMethodLabel = (method?: string | null) => {
+    const m = String(method || "").toLowerCase();
+    if (m === "cash") return t("كاش", "Cash");
+    if (m === "card") return t("فيزا", "Card");
+    if (m === "wallet") return t("محفظة", "Wallet");
+    if (m === "credit") return t("ذمة", "Credit");
+    if (m === "split") return t("مقسّم", "Split");
+    return method || "—";
+  };
+
+  const printStatement = () => {
+    if (!statement || !statementCustomer) return;
+    printCustomerStatement({
+      customer: {
+        name: statementCustomer.name,
+        phone: statementCustomer.phone,
+        shopName: statementCustomer.shopName,
+      },
+      dateFrom: statement.dateFrom,
+      dateTo: statement.dateTo,
+      openingBalance: statement.openingBalance,
+      closingBalance: statement.closingBalance,
+      totals: statement.totals,
+      transactions: statement.transactions,
+    });
+  };
+
+  const openInvoice = async (invoiceId: string) => {
+    if (!invoiceId) return;
+    setViewingInvoiceId(invoiceId);
+    setInvoiceLoading(true);
+    setViewingSale(null);
+    try {
+      const sale = await getSale(invoiceId);
+      if (!sale) {
+        toast({ title: t("خطأ", "Error"), description: t("لم يتم العثور على الفاتورة", "Invoice not found"), variant: "destructive" });
+        setViewingInvoiceId(null);
+        return;
+      }
+      setViewingSale(sale);
+    } catch (error) {
+      toast({
+        title: t("خطأ", "Error"),
+        description: error instanceof Error ? error.message : t("تعذّر تحميل الفاتورة", "Failed to load invoice"),
+        variant: "destructive",
+      });
+      setViewingInvoiceId(null);
+    } finally {
+      setInvoiceLoading(false);
+    }
+  };
+
+  const printViewingInvoice = () => {
+    if (!viewingSale) return;
+    const printData = mapApiSaleToPrint(viewingSale as unknown as Record<string, unknown>);
+    printData.paymentType = payMethodLabel(viewingSale.paymentMethod);
+    printSaleInvoice(printData, viewingSale.employeeName);
+  };
+
+  const statementInvoiceIds = statement?.transactions
+    .filter((trx) => trx.type === "invoice" && trx.invoiceId)
+    .map((trx) => trx.invoiceId) ?? [];
+  const uniqueInvoiceIds = [...new Set(statementInvoiceIds)];
+  const currentInvoiceIndex = viewingInvoiceId ? uniqueInvoiceIds.indexOf(viewingInvoiceId) : -1;
+
+  const browseInvoice = (direction: -1 | 1) => {
+    if (currentInvoiceIndex < 0 || uniqueInvoiceIds.length === 0) return;
+    const next = currentInvoiceIndex + direction;
+    if (next < 0 || next >= uniqueInvoiceIds.length) return;
+    void openInvoice(uniqueInvoiceIds[next]);
+  };
 
   const exportStatement = async () => {
     if (!statement || !statementCustomer) return;
@@ -335,11 +412,20 @@ export default function Customers() {
               )}
               <Button
                 onClick={exportStatement}
+                variant="outline"
                 className="gap-2"
                 disabled={!statement || statement.transactions.length === 0}
               >
                 <FileDown size={16} />
                 {t("تصدير إكسيل", "Export Excel")}
+              </Button>
+              <Button
+                onClick={printStatement}
+                className="gap-2"
+                disabled={!statement}
+              >
+                <Printer size={16} />
+                {t("طباعة كشف", "Print Statement")}
               </Button>
             </div>
 
@@ -374,6 +460,7 @@ export default function Customers() {
                       <TableRow>
                         <TableHead>{t("التاريخ", "Date")}</TableHead>
                         <TableHead>{t("البيان", "Description")}</TableHead>
+                        <TableHead>{t("الفاتورة", "Invoice")}</TableHead>
                         <TableHead className="text-right">{t("مدين", "Debit")}</TableHead>
                         <TableHead className="text-right">{t("دائن", "Credit")}</TableHead>
                         <TableHead className="text-right">{t("الرصيد", "Balance")}</TableHead>
@@ -382,7 +469,7 @@ export default function Customers() {
                     <TableBody>
                       {statement.transactions.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
+                          <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
                             {t("لا توجد حركات في هذه الفترة", "No transactions in this period")}
                           </TableCell>
                         </TableRow>
@@ -393,6 +480,21 @@ export default function Customers() {
                               {trx.date ? new Date(trx.date).toLocaleDateString() : "—"}
                             </TableCell>
                             <TableCell>{trx.description}</TableCell>
+                            <TableCell>
+                              {trx.invoiceId ? (
+                                <Button
+                                  type="button"
+                                  variant="link"
+                                  size="sm"
+                                  className="h-auto p-0 text-primary"
+                                  onClick={() => void openInvoice(trx.invoiceId)}
+                                >
+                                  #{trx.invoiceId}
+                                </Button>
+                              ) : (
+                                "—"
+                              )}
+                            </TableCell>
                             <TableCell className="text-right text-destructive">
                               {trx.debit ? formatMoney(trx.debit) : "—"}
                             </TableCell>
@@ -409,6 +511,108 @@ export default function Customers() {
               </>
             ) : null}
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={!!viewingInvoiceId}
+        onOpenChange={(open) => {
+          if (!open) {
+            setViewingInvoiceId(null);
+            setViewingSale(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-between gap-2">
+              <span>{t("فاتورة", "Invoice")} #{viewingInvoiceId}</span>
+              {uniqueInvoiceIds.length > 1 && currentInvoiceIndex >= 0 && (
+                <span className="text-xs text-muted-foreground font-normal">
+                  {currentInvoiceIndex + 1} / {uniqueInvoiceIds.length}
+                </span>
+              )}
+            </DialogTitle>
+          </DialogHeader>
+
+          {invoiceLoading ? (
+            <p className="text-center py-8 text-muted-foreground">{t("جاري التحميل...", "Loading...")}</p>
+          ) : viewingSale ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                <div>
+                  <p className="text-xs text-muted-foreground">{t("التاريخ", "Date")}</p>
+                  <p className="font-medium">{viewingSale.createdAt?.slice(0, 10) || "—"}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">{t("طريقة الدفع", "Payment")}</p>
+                  <p className="font-medium">{payMethodLabel(viewingSale.paymentMethod)}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">{t("الإجمالي", "Total")}</p>
+                  <p className="font-medium">{formatMoney(Number(viewingSale.final_total ?? viewingSale.total) || 0)}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">{t("المتبقي", "Remaining")}</p>
+                  <p className="font-medium">{formatMoney(Number(viewingSale.remainingAmount) || 0)}</p>
+                </div>
+              </div>
+
+              <div className="rounded-lg border overflow-hidden">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t("المنتج", "Product")}</TableHead>
+                      <TableHead className="text-center">{t("الكمية", "Qty")}</TableHead>
+                      <TableHead className="text-right">{t("السعر", "Price")}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(viewingSale.products || []).map((p, i) => (
+                      <TableRow key={i}>
+                        <TableCell>{p.productName}</TableCell>
+                        <TableCell className="text-center">{p.quantity}</TableCell>
+                        <TableCell className="text-right">{formatMoney(Number(p.price) || 0)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {uniqueInvoiceIds.length > 1 && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="gap-1"
+                      disabled={currentInvoiceIndex <= 0}
+                      onClick={() => browseInvoice(-1)}
+                    >
+                      <ChevronRight size={16} />
+                      {t("السابقة", "Previous")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="gap-1"
+                      disabled={currentInvoiceIndex < 0 || currentInvoiceIndex >= uniqueInvoiceIds.length - 1}
+                      onClick={() => browseInvoice(1)}
+                    >
+                      {t("التالية", "Next")}
+                      <ChevronLeft size={16} />
+                    </Button>
+                  </>
+                )}
+                <Button type="button" className="gap-2 ms-auto" onClick={printViewingInvoice}>
+                  <Printer size={16} />
+                  {t("طباعة الفاتورة", "Print Invoice")}
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </DialogContent>
       </Dialog>
 

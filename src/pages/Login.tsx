@@ -61,25 +61,22 @@ const Login = () => {
         <LanguageToggle />
       </div>
 
-      <Card className="w-full max-w-md glass-card animate-scale-in relative z-10">
+      <Card className="relative z-10 w-full max-w-md overflow-hidden glass-card animate-scale-in">
         <CardHeader className="text-center space-y-4">
           <div className="relative mb-6">
-            <div className="relative inline-flex flex-col items-center group">
-            {/* Outer Glow */}
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="w-48 h-48 bg-gradient-to-r from-primary via-accent to-primary bg-[length:200%_auto] animate-gradient blur-[50px] opacity-40" />
+            <div className="relative inline-flex h-44 w-44 flex-col items-center justify-center group">
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="h-48 w-48 animate-gradient bg-gradient-to-r from-primary via-accent to-primary bg-[length:200%_auto] opacity-40 blur-[50px]" />
+              </div>
+              <div className="absolute inset-2 animate-pulse rounded-full bg-gradient-to-r from-primary via-yellow-400 to-accent opacity-30 blur-lg" />
+              <div className="absolute inset-0 animate-spin-slow rounded-full bg-gradient-to-r from-primary/20 via-accent/20 to-primary/20" />
+
+              <Logo variant="auth" className="relative z-10 h-auto w-36 drop-shadow-[0_12px_22px_rgba(0,170,255,0.2)] transition-transform duration-500 hover:scale-105 sm:w-40" />
+
+              <span className="absolute right-3 top-2 h-3 w-3 animate-ping rounded-full bg-yellow-400" />
+              <span className="animation-delay-200 absolute bottom-4 left-3 h-2 w-2 animate-ping rounded-full bg-primary" />
+              <span className="animation-delay-100 absolute right-1 top-1/2 h-2 w-2 animate-ping rounded-full bg-accent" />
             </div>
-            {/* Pulsing Ring Effect */}
-            <div className="absolute -inset-2 rounded-full bg-gradient-to-r from-primary via-yellow-400 to-accent opacity-30 blur-lg animate-pulse" />
-            <div className="absolute -inset-4 rounded-full bg-gradient-to-r from-primary/20 via-accent/20 to-primary/20 animate-spin-slow" />
-            
-            <Logo variant="auth" className="relative z-10 h-36 w-36 shadow-2xl shadow-primary/20 transition-transform duration-500 hover:scale-105" />
-            
-            {/* Sparkle Dots */}
-            <span className="absolute -top-2 -right-4 w-3 h-3 bg-yellow-400 rounded-full animate-ping" />
-            <span className="absolute -bottom-1 -left-3 w-2 h-2 bg-primary rounded-full animate-ping animation-delay-200" />
-            <span className="absolute top-1/2 -right-6 w-2 h-2 bg-accent rounded-full animate-ping animation-delay-100" />
-          </div>
           </div>
           <CardTitle className="text-2xl font-bold gradient-text animate-fade-in-up" style={{ animationDelay: "0.1s" }}>
             {t("تسجيل الدخول", "Login")}

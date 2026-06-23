@@ -6400,14 +6400,15 @@ app.get('/accounting/dashboard', (req, res) => {
         return run(`SELECT COALESCE(SUM(totalCost), 0) as val FROM product_stock_additions`).then(addRows => {
         const cumulativeAddedCosts = Number(addRows[0]?.val) || 0;
 
+        const adminExpTotal = Number(adminExpenses[0]?.total) || 0;
         const adminData = {
           // "إجمالي التكاليف (شامل)" المطلوب = تراكمي لتكاليف المنتجات التي تمت إضافتها (يزيد فقط)
           purchaseCosts: cumulativeAddedCosts,
-          expensesCosts: Number(adminExpenses[0]?.total) || 0,
+          expensesCosts: adminExpTotal,
           adminWarehouseValue,
-          // صافي المبيعات بعد خصم قيمة المرتجعات؛ الربح يعيد تكلفة المرتجعات من COGS
+          // صافي المبيعات بعد خصم قيمة المرتجعات؛ الربح يخصم COGS والمصروفات
           adminSales: adminNetSales,
-          adminProfit: adminNetSales - adminNetCogs,
+          adminProfit: adminNetSales - adminNetCogs - adminExpTotal,
           adminReturns: adminReturnsSaleVal,
           adminExternalPurchases: Number(adminExtCompl[0]?.total) || 0,
           adminExternalPurchasePayable: Number(adminExtPurch[0]?.total) || 0,

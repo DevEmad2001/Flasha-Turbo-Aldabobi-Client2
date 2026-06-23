@@ -1,12 +1,13 @@
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { getAppLogoUrl } from "@/lib/appLogo";
+import { APP_MARK_URL, getAppLogoUrl } from "@/lib/appLogo";
 
-type LogoVariant = "sidebar" | "auth";
+type LogoVariant = "sidebar" | "auth" | "mark";
 
 const variantClass: Record<LogoVariant, string> = {
-  sidebar: "h-[5.5rem] w-auto max-w-[10rem] object-contain",
-  auth: "h-52 w-auto max-w-[14rem] object-contain",
+  sidebar: "h-auto w-full max-w-[13.5rem] object-contain",
+  auth: "h-auto w-full max-w-[28rem] object-contain",
+  mark: "h-12 w-12 object-contain",
 };
 
 interface LogoProps {
@@ -17,7 +18,7 @@ interface LogoProps {
 
 export function Logo({ variant = "sidebar", className, alt }: LogoProps) {
   const { language, t } = useLanguage();
-  const src = getAppLogoUrl(language);
+  const src = variant === "mark" ? APP_MARK_URL : getAppLogoUrl(language);
 
   return (
     <img

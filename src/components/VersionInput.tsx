@@ -1,10 +1,9 @@
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { X, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 
 // Common device versions for auto-suggestions
 const commonVersions = [
@@ -18,6 +17,7 @@ const commonVersions = [
   "iPhone 14", "iPhone 14 Plus", "iPhone 14 Pro", "iPhone 14 Pro Max",
   "iPhone 15", "iPhone 15 Plus", "iPhone 15 Pro", "iPhone 15 Pro Max",
   "iPhone 16", "iPhone 16 Plus", "iPhone 16 Pro", "iPhone 16 Pro Max",
+  "iPhone 17", "iPhone 17 Pro", "iPhone 17 Pro Max",
   // Samsung Galaxy S Series
   "Galaxy S10", "Galaxy S10+", "Galaxy S10e",
   "Galaxy S20", "Galaxy S20+", "Galaxy S20 Ultra", "Galaxy S20 FE",
@@ -99,30 +99,68 @@ export default function VersionInput({
 }: VersionInputProps) {
   const [inputValue, setInputValue] = useState("");
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const [dropdownStyle, setDropdownStyle] = useState<React.CSSProperties>({});
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Filter suggestions based on input
   const suggestions = useMemo(() => {
     if (!inputValue.trim()) return [];
     const query = inputValue.toLowerCase();
     return commonVersions
-      .filter(v => 
-        v.toLowerCase().includes(query) && 
+      .filter(v =>
+        v.toLowerCase().includes(query) &&
         !versions.includes(v)
       )
       .slice(0, 10);
   }, [inputValue, versions]);
 
-  // Close suggestions when clicking outside
+  const updateDropdownPosition = useCallback(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const maxH = Math.min(192, Math.max(spaceBelow - 8, 120));
+    const openAbove = spaceBelow < 160 && rect.top > spaceBelow;
+    setDropdownStyle({
+      position: "fixed",
+      left: rect.left,
+      width: rect.width,
+      top: openAbove ? rect.top - maxH - 4 : rect.bottom + 4,
+      maxHeight: maxH,
+      zIndex: 9999,
+    });
+  }, []);
+
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setShowSuggestions(false);
-      }
+    if (!showSuggestions || suggestions.length === 0) return;
+    updateDropdownPosition();
+    const onReflow = () => updateDropdownPosition();
+    window.addEventListener("resize", onReflow);
+    window.addEventListener("scroll", onReflow, true);
+    return () => {
+      window.removeEventListener("resize", onReflow);
+      window.removeEventListener("scroll", onReflow, true);
     };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [showSuggestions, suggestions.length, updateDropdownPosition]);
+
+  useEffect(() => {
+    const handleOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node;
+      if (
+        containerRef.current?.contains(target) ||
+        dropdownRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setShowSuggestions(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("touchstart", handleOutside, { passive: true });
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("touchstart", handleOutside);
+    };
   }, []);
 
   const addVersion = (version: string) => {
@@ -151,21 +189,21 @@ export default function VersionInput({
   return (
     <div className="space-y-2" ref={containerRef}>
       <Label>{label}</Label>
-      
-      {/* Version Tags */}
+
       {versions.length > 0 && (
         <div className="flex flex-wrap gap-1.5 p-2 rounded-lg border border-border bg-muted/30">
           {versions.map((version, index) => (
             <Badge
               key={index}
               variant="secondary"
-              className="gap-1 pl-2 pr-1 py-1 text-sm"
+              className="gap-1 pl-2 pr-1 py-1 text-sm max-w-full"
             >
-              {version}
+              <span className="truncate">{version}</span>
               <button
                 type="button"
                 onClick={() => removeVersion(version)}
-                className="hover:bg-destructive/20 rounded-full p-0.5 transition-colors"
+                className="hover:bg-destructive/20 rounded-full p-0.5 transition-colors shrink-0"
+                aria-label={`إزالة ${version}`}
               >
                 <X size={12} />
               </button>
@@ -174,7 +212,6 @@ export default function VersionInput({
         </div>
       )}
 
-      {/* Input with suggestions */}
       <div className="relative">
         <div className="flex gap-2">
           <Input
@@ -184,15 +221,23 @@ export default function VersionInput({
               setInputValue(e.target.value);
               setShowSuggestions(true);
             }}
-            onFocus={() => setShowSuggestions(true)}
+            onFocus={() => {
+              setShowSuggestions(true);
+              updateDropdownPosition();
+            }}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
-            className="flex-1"
+            className="flex-1 min-w-0"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="done"
           />
           <Button
             type="button"
             variant="outline"
             size="icon"
+            className="shrink-0"
             onClick={() => addVersion(inputValue)}
             disabled={!inputValue.trim()}
           >
@@ -200,23 +245,29 @@ export default function VersionInput({
           </Button>
         </div>
 
-        {/* Suggestions Dropdown */}
         {showSuggestions && suggestions.length > 0 && (
-          <div className="absolute z-50 w-full mt-1 bg-popover border border-border rounded-lg shadow-lg">
-            <ScrollArea className="max-h-48">
-              <div className="p-1">
-                {suggestions.map((suggestion, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    onClick={() => addVersion(suggestion)}
-                    className="w-full text-right px-3 py-2 text-sm rounded hover:bg-muted transition-colors"
-                  >
-                    {suggestion}
-                  </button>
-                ))}
-              </div>
-            </ScrollArea>
+          <div
+            ref={dropdownRef}
+            style={dropdownStyle}
+            className="bg-popover border border-border rounded-lg shadow-lg overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]"
+          >
+            <div className="p-1">
+              {suggestions.map((suggestion, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onTouchEnd={(e) => {
+                    e.preventDefault();
+                    addVersion(suggestion);
+                  }}
+                  onClick={() => addVersion(suggestion)}
+                  className="w-full text-right px-3 py-2.5 text-sm rounded hover:bg-muted active:bg-muted transition-colors touch-manipulation"
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>

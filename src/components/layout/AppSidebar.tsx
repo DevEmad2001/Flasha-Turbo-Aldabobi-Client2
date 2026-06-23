@@ -173,10 +173,10 @@ export function AppSidebar() {
                   isCollapsed ? "lg:h-12 lg:w-12" : "h-24 w-full max-w-[10.5rem]",
                 )}>
                   <Logo
-                    variant="sidebar"
+                    variant={isCollapsed ? "mark" : "sidebar"}
                     className={cn(
                       "transition-all duration-500",
-                      isCollapsed ? "lg:h-11 lg:w-11 lg:max-w-none" : "h-[5.5rem] w-auto",
+                      isCollapsed ? "lg:h-11 lg:w-11 lg:max-w-none" : "h-auto w-full max-w-[13.5rem]",
                     )}
                   />
                 </div>

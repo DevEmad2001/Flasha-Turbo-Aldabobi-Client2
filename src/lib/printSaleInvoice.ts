@@ -11,13 +11,21 @@ const INVOICE_LOGO_STORAGE_KEY = "invoice_logo_url";
  * print templates — which are synchronous — can read it without an async fetch.
  */
 export function getInvoiceLogoUrl(): string {
+  let path = DEFAULT_INVOICE_LOGO_URL;
   try {
     const v = localStorage.getItem(INVOICE_LOGO_STORAGE_KEY);
-    if (v && v.trim()) return v.trim();
+    if (v && v.trim()) path = v.trim();
   } catch {
     /* localStorage unavailable */
   }
-  return DEFAULT_INVOICE_LOGO_URL;
+  if (typeof window !== "undefined" && path && !/^https?:\/\//i.test(path) && !path.startsWith("data:")) {
+    try {
+      return new URL(path, window.location.origin).href;
+    } catch {
+      return path;
+    }
+  }
+  return path;
 }
 
 /** Persist the configured logo (called after login / settings update). */
@@ -36,6 +44,51 @@ export const INVOICE_LOGO_URL = DEFAULT_INVOICE_LOGO_URL;
 
 const PRINT_ROOT_ID = "__flasha_print_root__";
 const PRINT_STYLE_ID = "__flasha_print_style__";
+
+const PRINT_ONLOAD_SCRIPT = `<script>
+(function () {
+  function waitImages(cb) {
+    var imgs = Array.prototype.slice.call(document.images || []);
+    if (!imgs.length) return cb();
+    var done = 0;
+    function tick() { if (++done >= imgs.length) cb(); }
+    imgs.forEach(function (img) {
+      if (img.complete) tick();
+      else { img.addEventListener("load", tick, { once: true }); img.addEventListener("error", tick, { once: true }); }
+    });
+  }
+  function trigger() {
+    waitImages(function () {
+      setTimeout(function () { try { window.focus(); window.print(); } catch (e) {} }, 250);
+    });
+  }
+  if (document.readyState === "complete") setTimeout(trigger, 100);
+  else window.addEventListener("load", function () { setTimeout(trigger, 100); }, { once: true });
+})();
+</script>`;
+
+function preparePrintHtml(html: string): string {
+  if (html.includes("</body>")) {
+    return html.replace("</body>", `${PRINT_ONLOAD_SCRIPT}</body>`);
+  }
+  return html + PRINT_ONLOAD_SCRIPT;
+}
+
+function openPrintBlob(html: string): boolean {
+  try {
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const w = window.open(url, "_blank");
+    if (!w) {
+      URL.revokeObjectURL(url);
+      return false;
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 120_000);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function isMobilePrintDevice(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -99,10 +152,27 @@ function printViaMainWindow(html: string): boolean {
     printStyle.id = PRINT_STYLE_ID;
     printStyle.textContent = `
       @media print {
-        body > *:not(#${PRINT_ROOT_ID}) { display: none !important; }
+        @page { margin: 0; size: 80mm auto; }
+        html, body {
+          margin: 0 !important;
+          padding: 0 !important;
+          width: 80mm !important;
+          height: auto !important;
+          overflow: visible !important;
+          background: #fff !important;
+        }
+        body > *:not(#${PRINT_ROOT_ID}) {
+          display: none !important;
+          visibility: hidden !important;
+        }
+        #${PRINT_ROOT_ID}, #${PRINT_ROOT_ID} * {
+          visibility: visible !important;
+        }
         #${PRINT_ROOT_ID} {
           display: block !important;
-          position: static !important;
+          position: absolute !important;
+          left: 0 !important;
+          top: 0 !important;
           width: 80mm !important;
           margin: 0 auto !important;
         }
@@ -112,7 +182,8 @@ function printViaMainWindow(html: string): boolean {
           position: fixed;
           left: -10000px;
           top: 0;
-          visibility: hidden;
+          width: 80mm;
+          opacity: 0;
           pointer-events: none;
         }
       }
@@ -137,7 +208,7 @@ function printViaMainWindow(html: string): boolean {
       setTimeout(() => {
         window.focus();
         window.print();
-      }, 150);
+      }, 200);
     });
     return true;
   } catch {
@@ -145,25 +216,50 @@ function printViaMainWindow(html: string): boolean {
   }
 }
 
+function scheduleIframePrint(win: Window, doc: Document, onFail: () => void): void {
+  let started = false;
+  const triggerPrint = () => {
+    if (started) return;
+    started = true;
+    waitForImages(doc, () => {
+      setTimeout(() => {
+        try {
+          win.focus();
+          win.print();
+        } catch {
+          onFail();
+        }
+      }, 200);
+    });
+  };
+
+  if (doc.readyState === "complete") {
+    setTimeout(triggerPrint, 150);
+  } else {
+    win.addEventListener("load", () => setTimeout(triggerPrint, 150), { once: true });
+  }
+  // doc.write/close often fires load before the listener is attached
+  setTimeout(triggerPrint, 500);
+}
+
 /** Opens the print dialog without closing before the user finishes (print() is non-blocking). */
 export function openPrintDocument(html: string): void {
-  // iOS / iPhone PWA: main-window print often renders the app shell instead of the receipt.
-  if (isIOSDevice()) {
-    openPrintPopup(html);
-    return;
-  }
+  const prepared = preparePrintHtml(html);
 
-  if (isMobilePrintDevice()) {
-    if (printViaMainWindow(html)) return;
-    openPrintPopup(html);
+  // Phones / thermal Bluetooth: dedicated document via blob URL — avoids printing the app shell or about:blank.
+  if (isIOSDevice() || isMobilePrintDevice()) {
+    if (openPrintBlob(prepared)) return;
+    if (printViaMainWindow(prepared)) return;
+    openPrintPopup(prepared);
     return;
   }
 
   const iframe = document.createElement("iframe");
   iframe.setAttribute("aria-hidden", "true");
   iframe.title = "print";
+  // Avoid visibility:hidden — some browsers print the parent page instead of a hidden iframe.
   iframe.style.cssText =
-    "position:fixed;left:-10000px;top:0;width:80mm;min-height:120px;border:0;visibility:hidden";
+    "position:fixed;left:0;top:0;width:80mm;height:100vh;border:0;margin:0;padding:0;opacity:0;pointer-events:none;z-index:-1;overflow:hidden";
   document.body.appendChild(iframe);
 
   const win = iframe.contentWindow;
@@ -186,81 +282,26 @@ export function openPrintDocument(html: string): void {
 
   const doc = win.document;
   doc.open();
-  doc.write(html);
+  doc.write(prepared);
   doc.close();
 
-  const waitForImages = (cb: () => void) => {
-    const imgs = Array.from(doc.querySelectorAll("img"));
-    if (imgs.length === 0) {
-      cb();
-      return;
-    }
-    let done = 0;
-    const tick = () => {
-      done += 1;
-      if (done >= imgs.length) cb();
-    };
-    imgs.forEach((img) => {
-      if (img.complete) tick();
-      else {
-        img.addEventListener("load", tick, { once: true });
-        img.addEventListener("error", tick, { once: true });
-      }
-    });
-  };
-
-  const triggerPrint = () => {
-    waitForImages(() => {
-      try {
-        win.focus();
-        win.print();
-      } catch {
-        cleanup();
-        openPrintPopup(html);
-      }
-    });
-  };
-
-  // Delay cleanup so the dialog is not torn down while still open (Chrome quirk).
   win.onafterprint = () => setTimeout(cleanup, 2000);
 
-  win.addEventListener("load", () => setTimeout(triggerPrint, 150), { once: true });
+  scheduleIframePrint(win, doc, () => {
+    cleanup();
+    if (!openPrintBlob(prepared)) openPrintPopup(prepared);
+  });
 }
 
-/** Fallback when iframe printing is blocked — tab stays open until the user closes it. */
+/** Fallback when iframe/blob printing is blocked — tab stays open until the user closes it. */
 function openPrintPopup(html: string): void {
+  const prepared = preparePrintHtml(html);
+  if (openPrintBlob(prepared)) return;
   const w = window.open("", "_blank");
   if (!w) return;
   w.document.open();
-  w.document.write(html);
+  w.document.write(prepared);
   w.document.close();
-  w.addEventListener(
-    "load",
-    () => {
-      const imgs = Array.from(w.document.querySelectorAll("img"));
-      const print = () => {
-        w.focus();
-        w.print();
-      };
-      if (imgs.length === 0) {
-        setTimeout(print, 150);
-        return;
-      }
-      let done = 0;
-      const tick = () => {
-        done += 1;
-        if (done >= imgs.length) setTimeout(print, 150);
-      };
-      imgs.forEach((img) => {
-        if (img.complete) tick();
-        else {
-          img.addEventListener("load", tick, { once: true });
-          img.addEventListener("error", tick, { once: true });
-        }
-      });
-    },
-    { once: true }
-  );
 }
 
 const formatMoney = (n: number) => Math.round(n * 100) / 100;
@@ -682,6 +723,127 @@ export function printSaleInvoice(sale: SaleForPrint, employeeName?: string) {
     </body>
     </html>
   `;
+
+  openPrintDocument(printContent);
+}
+
+export interface CustomerStatementForPrint {
+  customer: { name?: string | null; phone?: string | null; shopName?: string | null };
+  dateFrom?: string | null;
+  dateTo?: string | null;
+  openingBalance: number;
+  closingBalance: number;
+  totals: { debit: number; credit: number };
+  transactions: Array<{
+    date: string;
+    type: string;
+    invoiceId?: string;
+    description: string;
+    debit: number;
+    credit: number;
+    balance: number;
+  }>;
+}
+
+/** Thermal receipt — كشف حساب العميل */
+export function printCustomerStatement(statement: CustomerStatementForPrint): void {
+  const logoUrl = getInvoiceLogoUrl();
+  const customer = statement.customer;
+  const rangeLabel =
+    statement.dateFrom || statement.dateTo
+      ? `${statement.dateFrom || "—"} → ${statement.dateTo || "—"}`
+      : "كل الفترة";
+
+  const rows = statement.transactions
+    .map((trx) => {
+      const dateStr = trx.date ? String(trx.date).slice(0, 10) : "—";
+      const debit = trx.debit ? formatMoney(trx.debit) : "";
+      const credit = trx.credit ? formatMoney(trx.credit) : "";
+      return `<tr>
+        <td class="cdate">${invoiceEsc(dateStr)}</td>
+        <td class="cdesc">${invoiceEsc(trx.description)}</td>
+        <td class="camt dr">${debit}</td>
+        <td class="camt cr">${credit}</td>
+        <td class="camt bal">${formatMoney(trx.balance)}</td>
+      </tr>`;
+    })
+    .join("");
+
+  const printContent = `<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+  <meta charset="UTF-8">
+  <title>كشف حساب ${invoiceEsc(customer.name || "")}</title>
+  <style>
+    @page { margin: 0; size: 80mm auto; }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
+      background: #fff; color: #000;
+      font-size: 10px; line-height: 1.35;
+      padding: 8px 0; width: 80mm; margin: 0 auto;
+    }
+    @media print {
+      @page { margin: 0; size: 80mm auto; }
+      body { padding: 0; width: 80mm; }
+    }
+    .receipt { padding: 4px 8px; }
+    .receipt-header { text-align: center; padding-bottom: 6px; }
+    .receipt-logo-img { max-height: 48px; max-width: 100%; display: block; margin: 0 auto 4px; object-fit: contain; }
+    .receipt-company { font-size: 9px; color: #555; }
+    .dash-divider { border: none; border-top: 1px dashed #000; margin: 6px 0; }
+    .receipt-title { text-align: center; font-weight: 700; font-size: 12px; padding: 4px 0; }
+    .meta { font-size: 9px; margin: 2px 0; }
+    .meta strong { font-weight: 600; }
+    .summary { margin: 4px 0; }
+    .srow { display: flex; justify-content: space-between; padding: 2px 0; font-size: 10px; }
+    .srow.total { font-weight: 800; font-size: 12px; border-top: 2px solid #000; border-bottom: 2px solid #000; padding: 5px 0; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 8px; margin-top: 4px; }
+    th { font-weight: 600; padding: 3px 1px; border-bottom: 1px solid #000; text-align: start; }
+    td { padding: 2px 1px; border-bottom: 1px dotted #ccc; vertical-align: top; }
+    .cdate { white-space: nowrap; width: 18%; }
+    .cdesc { width: 32%; word-break: break-word; }
+    .camt { text-align: left; white-space: nowrap; width: 16%; }
+    .dr { color: #b91c1c; }
+    .cr { color: #15803d; }
+    .bal { font-weight: 600; }
+    .receipt-footer { text-align: center; padding-top: 8px; font-size: 9px; color: #555; }
+  </style>
+</head>
+<body>
+  <div class="receipt">
+    <div class="receipt-header">
+      <img class="receipt-logo-img" src="${logoUrl}" alt="FLASHA" />
+      <div class="receipt-company">Turbo ERP System</div>
+    </div>
+    <hr class="dash-divider" />
+    <div class="receipt-title">كشف حساب عميل</div>
+    <hr class="dash-divider" />
+    <div class="meta"><strong>العميل:</strong> ${invoiceEsc(customer.name || "—")}</div>
+    ${customer.phone ? `<div class="meta"><strong>الهاتف:</strong> ${invoiceEsc(customer.phone)}</div>` : ""}
+    ${customer.shopName ? `<div class="meta"><strong>المحل:</strong> ${invoiceEsc(customer.shopName)}</div>` : ""}
+    <div class="meta"><strong>الفترة:</strong> ${invoiceEsc(rangeLabel)}</div>
+    <hr class="dash-divider" />
+    <div class="summary">
+      <div class="srow"><span>رصيد افتتاحي</span><span>${formatMoney(statement.openingBalance)}</span></div>
+      <div class="srow"><span>إجمالي مدين</span><span>${formatMoney(statement.totals.debit)}</span></div>
+      <div class="srow"><span>إجمالي دائن</span><span>${formatMoney(statement.totals.credit)}</span></div>
+      <div class="srow total"><span>الرصيد المستحق</span><span>${formatMoney(statement.closingBalance)} د.أ</span></div>
+    </div>
+    ${statement.transactions.length > 0 ? `
+    <hr class="dash-divider" />
+    <table>
+      <thead>
+        <tr><th>التاريخ</th><th>البيان</th><th>مدين</th><th>دائن</th><th>الرصيد</th></tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+    ` : `<p class="meta" style="text-align:center;margin-top:8px;">لا توجد حركات في هذه الفترة</p>`}
+    <hr class="dash-divider" />
+    <div class="receipt-footer">FLASHA — كشف حساب</div>
+  </div>
+</body>
+</html>`;
 
   openPrintDocument(printContent);
 }
