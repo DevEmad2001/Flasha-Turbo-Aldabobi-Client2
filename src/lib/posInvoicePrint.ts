@@ -29,7 +29,8 @@ export function printPosSaleReceipt(data: Sale, language: "ar" | "en"): void {
   const thanks = language === "ar" ? "شكراً لتعاملكم معنا" : "Thank you for your business";
 
   const subtotal = products.reduce((s, p) => s + (Number(p.quantity) || 0) * (Number(p.price) || 0), 0);
-  const discountAmount = total < subtotal ? Math.round((subtotal - total) * 100) / 100 : 0;
+  const discountAmount = Number(data.discount_amount ?? data.discount) || (total < subtotal ? Math.round((subtotal - total) * 100) / 100 : 0);
+  const discountPct = Number(data.discount_percentage) || (subtotal > 0 && discountAmount > 0 ? Math.round((discountAmount / subtotal) * 10000) / 100 : 0);
 
   let payDetail = "";
   if (pm === "split" && Array.isArray(lines) && lines.length > 0) {
@@ -215,9 +216,9 @@ export function printPosSaleReceipt(data: Sale, language: "ar" | "en"): void {
         <span>${language === "ar" ? "المجموع الفرعي" : "Subtotal"}</span>
         <span>${formatMoneyJod(subtotal)} ${currency}</span>
       </div>
-      ${discountAmount > 0 ? `<div class="summary-row">
+      ${discountAmount > 0 || discountPct > 0 ? `<div class="summary-row">
         <span>${language === "ar" ? "الخصم" : "Discount"}</span>
-        <span>${formatMoneyJod(discountAmount)} ${currency}</span>
+        <span>${discountPct > 0 ? `${formatMoneyJod(discountPct)}%` : ""}${discountPct > 0 && discountAmount > 0 ? " — " : ""}${discountAmount > 0 ? `${formatMoneyJod(discountAmount)} ${currency}` : ""}</span>
       </div>` : ""}
       <div class="summary-row total">
         <span>${language === "ar" ? "الإجمالي" : "Grand Total"}</span>

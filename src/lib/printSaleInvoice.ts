@@ -509,7 +509,8 @@ export function printDailySalesReceipt(
 }
 
 export function printSaleInvoice(sale: SaleForPrint, employeeName?: string) {
-  const invoiceDiscount = Number(sale.discount) || 0;
+  const invoiceDiscount = Number(sale.discount_amount ?? sale.discount) || 0;
+  const discountPct = Number(sale.discount_percentage) || 0;
   const subtotalBeforeDiscount = (sale.items || []).reduce(
     (sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.sellingPrice) || 0),
     0
@@ -665,9 +666,9 @@ export function printSaleInvoice(sale: SaleForPrint, employeeName?: string) {
             <span>المجموع الفرعي</span>
             <span>${formatMoney(subtotalBeforeDiscount)}</span>
           </div>
-          ${(sale.discount_percentage ?? invoiceDiscount) > 0 ? `<div class="srow">
-            <span>الخصم${sale.discount_percentage ? ` (${Number(sale.discount_percentage)}%)` : ""}</span>
-            <span>${formatMoney(invoiceDiscount)}</span>
+          ${invoiceDiscount > 0 || discountPct > 0 ? `<div class="srow">
+            <span>الخصم</span>
+            <span>${discountPct > 0 ? `${formatMoney(discountPct)}%` : ""}${discountPct > 0 && invoiceDiscount > 0 ? " — " : ""}${invoiceDiscount > 0 ? `${formatMoney(invoiceDiscount)} د.أ` : ""}</span>
           </div>` : ""}
           <div class="srow gtotal">
             <span>الإجمالي</span>

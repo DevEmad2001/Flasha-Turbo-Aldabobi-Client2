@@ -39,6 +39,9 @@ import {
 
 // ─── Helpers ───
 const fmt = (n: number) => Number(n).toLocaleString("en-US");
+const roundMoney = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+
+const excelDate = (d: string) => (d ? String(d).slice(0, 10) : "—");
 
 type SaleTypeUi = "normal" | "external" | "transfer";
 
@@ -125,6 +128,239 @@ function ledgerToUi(ledger: AccountLedger | undefined): Pick<UiAccount, "sales" 
     expenses: mapExpenses(ledger?.expenses),
     returns: mapReturns(ledger?.returns),
   };
+}
+
+function expenseTypeLabel(type: UiExpense["type"], t: (a: string, b: string) => string) {
+  return type === "external_purchase"
+    ? t("شراء خارجي", "External purchase")
+    : t("مصروف", "Expense");
+}
+
+function buildAccountingExportSheets(options: {
+  isAr: boolean;
+  dateLabel: string;
+  overview: AccountingOverview;
+  accounts: UiAccount[];
+  inventoryItems: DashboardInventoryItem[];
+  currency: string;
+  scopeAccount?: UiAccount | null;
+}) {
+  const { isAr, dateLabel, overview, accounts, inventoryItems, currency, scopeAccount } = options;
+  const scopedAccounts = scopeAccount ? [scopeAccount] : accounts;
+
+  const label = (ar: string, en: string) => (isAr ? ar : en);
+  const money = (n: number) => roundMoney(n);
+
+  const allSales = scopedAccounts.flatMap((a) =>
+    a.sales.map((s) => ({ account: a.name, ...s }))
+  );
+  const allExpenses = scopedAccounts.flatMap((a) =>
+    a.expenses.map((e) => ({ account: a.name, ...e }))
+  );
+  const allReturns = scopedAccounts.flatMap((a) =>
+    a.returns.map((r) => ({ account: a.name, ...r }))
+  );
+
+  const summaryRows: (string | number)[][] = [
+    [label("تقرير المحاسبة والجرد", "Accounting & Inventory Report")],
+    [label("الفترة", "Period"), dateLabel],
+  ];
+
+  if (scopeAccount) {
+    summaryRows.push(
+      [],
+      [label("الحساب", "Account"), scopeAccount.name],
+      [label("الدور", "Role"), scopeAccount.role],
+      [],
+      [label("المؤشر", "Metric"), label(`القيمة (${currency})`, `Value (${currency})`)],
+      [label("المبيعات", "Sales"), money(scopeAccount.sales.reduce((s, x) => s + x.amount, 0))],
+      [label("المصروفات", "Expenses"), money(scopeAccount.expenses.reduce((s, x) => s + x.amount, 0))],
+      [label("المرتجعات", "Returns"), money(scopeAccount.returns.reduce((s, x) => s + x.amount, 0))],
+      [label("ذمم العملاء", "Customer debts"), money(scopeAccount.customerDebts)],
+      [label("قيمة المستودع", "Warehouse value"), money(scopeAccount.warehouseValue)],
+      [label("المفقودات", "Lost items"), money(scopeAccount.lostItemsValue ?? 0)],
+      [label("الإتلاف", "Damage"), money(scopeAccount.damageValue ?? 0)],
+      [label("إجمالي المخاسر", "Total losses"), money(scopeAccount.lossesValue ?? 0)]
+    );
+    if (scopeAccount.netProfit != null) {
+      summaryRows.push([label("صافي الربح", "Net profit"), money(scopeAccount.netProfit)]);
+    }
+  } else {
+    summaryRows.push(
+      [],
+      [label("المؤشر", "Metric"), label(`القيمة (${currency})`, `Value (${currency})`)],
+      [label("إجمالي المبيعات", "Total sales"), money(overview.totalSales)],
+      [label("ذمم العملاء", "Customer debts"), money(overview.totalCustomerDebts)],
+      [label("مشتريات المنتجات (تراكمي)", "Product purchases (cumulative)"), money(overview.totalProductCosts)],
+      [label("قيمة المخزون (تكلفة)", "Inventory value (cost)"), money(overview.totalInventoryCost)],
+      [label("المفقودات", "Lost items"), money(overview.lostItemsValue ?? 0)],
+      [label("الإتلاف", "Damage"), money(overview.damageValue ?? 0)],
+      [label("إجمالي المخاسر", "Total losses"), money(overview.lossesValue ?? 0)],
+      [label("إجمالي المصروفات", "Total expenses"), money(overview.totalExpenses)],
+      [label("إجمالي المرتجعات", "Total returns"), money(overview.totalReturns)]
+    );
+    if (overview.totalNetProfit != null) {
+      summaryRows.push([label("صافي الربح", "Net profit"), money(overview.totalNetProfit)]);
+    }
+  }
+
+  const accountsRows: (string | number)[][] = scopeAccount
+    ? []
+    : [
+    [],
+    [label("ملخص الحسابات", "Accounts summary")],
+    [],
+    [
+      label("الحساب", "Account"),
+      label("المبيعات", "Sales"),
+      label("المصروفات", "Expenses"),
+      label("المرتجعات", "Returns"),
+      label("ذمم العملاء", "Debts"),
+      label("المستودع", "Warehouse"),
+      label("المخاسر", "Losses"),
+      label("صافي الربح", "Net profit"),
+    ],
+    ...scopedAccounts.map((a) => [
+      a.name,
+      money(a.sales.reduce((s, x) => s + x.amount, 0)),
+      money(a.expenses.reduce((s, x) => s + x.amount, 0)),
+      money(a.returns.reduce((s, x) => s + x.amount, 0)),
+      money(a.customerDebts),
+      money(a.warehouseValue),
+      money(a.lossesValue ?? 0),
+      a.netProfit != null ? money(a.netProfit) : "—",
+    ]),
+      ];
+
+  const salesHeaders = [
+    label("الحساب", "Account"),
+    label("التاريخ", "Date"),
+    label("الفاتورة", "Invoice"),
+    label("العميل", "Customer"),
+    label("النوع", "Type"),
+    label(`المبلغ (${currency})`, `Amount (${currency})`),
+  ];
+  const salesRows: (string | number)[][] = [
+    [],
+    [label("المبيعات", "Sales")],
+    [],
+    salesHeaders,
+    ...allSales.map((s) => [
+      s.account,
+      excelDate(s.date),
+      s.invoiceNumber,
+      s.customerName || "—",
+      saleTypeLabel(s.type, (ar, en) => (isAr ? ar : en)),
+      money(s.amount),
+    ]),
+    [],
+    [label("الإجمالي", "Total"), "", "", "", "", money(allSales.reduce((s, x) => s + x.amount, 0))],
+  ];
+
+  const expenseHeaders = [
+    label("الحساب", "Account"),
+    label("التاريخ", "Date"),
+    label("الوصف", "Description"),
+    label("النوع", "Type"),
+    label(`المبلغ (${currency})`, `Amount (${currency})`),
+  ];
+  const expenseRows: (string | number)[][] = [
+    [],
+    [label("المصروفات", "Expenses")],
+    [],
+    expenseHeaders,
+    ...allExpenses.map((e) => [
+      e.account,
+      excelDate(e.date),
+      e.description,
+      expenseTypeLabel(e.type, (ar, en) => (isAr ? ar : en)),
+      money(e.amount),
+    ]),
+    [],
+    [label("الإجمالي", "Total"), "", "", "", money(allExpenses.reduce((s, x) => s + x.amount, 0))],
+  ];
+
+  const returnHeaders = [
+    label("الحساب", "Account"),
+    label("التاريخ", "Date"),
+    label("الرقم", "Number"),
+    label("السبب", "Reason"),
+    label(`المبلغ (${currency})`, `Amount (${currency})`),
+  ];
+  const returnRows: (string | number)[][] = [
+    [],
+    [label("المرتجعات", "Returns")],
+    [],
+    returnHeaders,
+    ...allReturns.map((r) => [
+      r.account,
+      excelDate(r.date),
+      r.returnNumber,
+      r.reason,
+      money(r.amount),
+    ]),
+    [],
+    [label("الإجمالي", "Total"), "", "", "", money(allReturns.reduce((s, x) => s + x.amount, 0))],
+  ];
+
+  const inventoryRows: (string | number)[][] = [
+    [],
+    [label("الجرد — المنتجات", "Inventory — products")],
+    [],
+    [
+      label("المنتج", "Product"),
+      label("الكمية", "Qty"),
+      label(`تكلفة الوحدة (${currency})`, `Unit cost (${currency})`),
+      label(`القيمة (${currency})`, `Value (${currency})`),
+    ],
+    ...inventoryItems
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name, "ar"))
+      .map((item) => {
+        const unit = inventoryValuationUnit(item);
+        return [item.name, item.stock, money(item.costPrice), money(unit * item.stock)];
+      }),
+    [],
+    [
+      label("الإجمالي", "Total"),
+      inventoryItems.reduce((s, i) => s + i.stock, 0),
+      "",
+      money(inventoryItems.reduce((s, i) => s + inventoryValuationUnit(i) * i.stock, 0)),
+    ],
+  ];
+
+  const sheets = [
+    {
+      name: label("ملخص", "Summary"),
+      rows: [...summaryRows, ...accountsRows],
+      columnWidth: 24,
+    },
+    {
+      name: label("المبيعات", "Sales"),
+      rows: salesRows,
+      columnWidth: 20,
+    },
+    {
+      name: label("المصروفات", "Expenses"),
+      rows: expenseRows,
+      columnWidth: 24,
+    },
+    {
+      name: label("المرتجعات", "Returns"),
+      rows: returnRows,
+      columnWidth: 22,
+    },
+  ];
+
+  if (!scopeAccount) {
+    sheets.push({
+      name: label("الجرد", "Inventory"),
+      rows: inventoryRows,
+      columnWidth: 22,
+    });
+  }
+
+  return sheets;
 }
 
 function saleTypeLabel(type: SaleTypeUi, t: (a: string, b: string) => string) {
@@ -675,69 +911,43 @@ export default function Accounting() {
     }
   };
 
+  const exportAccountsList = useMemo(() => {
+    const list: UiAccount[] = [];
+    if (adminUi) list.push(adminUi);
+    list.push(...allAccounts);
+    return list;
+  }, [adminUi, allAccounts]);
+
   const exportEmployeeExcel = async (account: UiAccount) => {
-    // جدول المبيعات
-    const salesHeaders = language === "ar" 
-      ? ["فاتورة", "النوع", "المبلغ"]
-      : ["Inv.", "Type", "Amount"];
-    const salesData = account.sales.map((s) => [
-      s.invoiceNumber,
-      saleTypeLabel(s.type, t),
-      s.amount
-    ]);
-
-    // جدول المصروفات
-    const expenseHeaders = language === "ar"
-      ? ["الوصف", "المبلغ"]
-      : ["Description", "Amount"];
-    const expenseData = account.expenses.map((e) => [
-      e.description,
-      e.amount
-    ]);
-
-    // جدول المرتجعات
-    const returnHeaders = language === "ar"
-      ? ["رقم", "المبلغ"]
-      : ["#", "Amount"];
-    const returnData = account.returns.map((r) => [
-      r.returnNumber,
-      r.amount
-    ]);
-
-    const salesRows = [
-      [language === "ar" ? "المبيعات" : "Sales"],
-      [],
-      salesHeaders,
-      ...salesData,
-      [],
-      [language === "ar" ? "الإجمالي" : "Total", "", account.sales.reduce((a, b) => a + b.amount, 0)]
-    ];
-
-    const expenseRows = [
-      [language === "ar" ? "المصروفات" : "Expenses"],
-      [],
-      expenseHeaders,
-      ...expenseData,
-      [],
-      [language === "ar" ? "الإجمالي" : "Total", "", account.expenses.reduce((a, b) => a + b.amount, 0)]
-    ];
-
-    const returnRows = [
-      [language === "ar" ? "المرتجعات" : "Returns"],
-      [],
-      returnHeaders,
-      ...returnData,
-      [],
-      [language === "ar" ? "الإجمالي" : "Total", "", account.returns.reduce((a, b) => a + b.amount, 0)]
-    ];
-
+    const isAr = language === "ar";
+    const sheets = buildAccountingExportSheets({
+      isAr,
+      dateLabel: dateRangeLabel,
+      overview,
+      accounts: exportAccountsList,
+      inventoryItems,
+      currency,
+      scopeAccount: account,
+    });
     await exportExcelFile(
-      [
-        { name: language === "ar" ? "المبيعات" : "Sales", rows: salesRows },
-        { name: language === "ar" ? "المصروفات" : "Expenses", rows: expenseRows },
-        { name: language === "ar" ? "المرتجعات" : "Returns", rows: returnRows },
-      ],
-      `accounting-${account.id}-${language === "ar" ? "محاسبة" : "accounting"}.xlsx`
+      sheets,
+      `accounting-${account.id}-${isAr ? "محاسبة" : "accounting"}.xlsx`
+    );
+  };
+
+  const exportFullAccountingExcel = async () => {
+    const isAr = language === "ar";
+    const sheets = buildAccountingExportSheets({
+      isAr,
+      dateLabel: dateRangeLabel,
+      overview,
+      accounts: exportAccountsList,
+      inventoryItems,
+      currency,
+    });
+    await exportExcelFile(
+      sheets,
+      `FLASHA-accounting-${format(new Date(), "yyyy-MM-dd")}.xlsx`
     );
   };
 
@@ -829,6 +1039,16 @@ export default function Accounting() {
             </PopoverContent>
           </Popover>
           <Badge variant="outline" className="text-[10px] mr-auto">{dateRangeLabel}</Badge>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 text-xs shrink-0"
+            onClick={() => void exportFullAccountingExcel()}
+          >
+            <Download size={14} />
+            {t("تصدير Excel", "Export Excel")}
+          </Button>
         </div>
       </div>
 

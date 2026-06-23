@@ -647,6 +647,7 @@ export default function Sales() {
   const printRef = useRef<HTMLDivElement>(null);
   
   const [discountPercentage, setDiscountPercentage] = useState(0);
+  const [discountAmountJod, setDiscountAmountJod] = useState("0");
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   // Admin: choose seller employee
   const [selectedSellerId, setSelectedSellerId] = useState<string>(user?.id || "");
@@ -918,6 +919,33 @@ export default function Sales() {
     return calculateTotal();
   };
 
+  const getSubtotalNumeric = () => {
+    if (manualTotal && parseFloat(manualTotal) > 0) {
+      return Math.round(parseFloat(manualTotal) * 100) / 100;
+    }
+    const raw = selectedItems.reduce((acc, item) => {
+      const itemTotal = (Number(item.sellingPrice) || 0) * (Number(item.quantity) || 0);
+      return acc + (isNaN(itemTotal) ? 0 : itemTotal);
+    }, 0);
+    return Math.round(raw * 100) / 100;
+  };
+
+  const applyDiscountPercent = (pct: number) => {
+    const subtotal = getSubtotalNumeric();
+    const p = Math.min(100, Math.max(0, Number(pct) || 0));
+    const amt = subtotal > 0 ? Math.round(subtotal * (p / 100) * 100) / 100 : 0;
+    setDiscountPercentage(p);
+    setDiscountAmountJod(String(amt));
+  };
+
+  const applyDiscountAmount = (rawAmount: number) => {
+    const subtotal = getSubtotalNumeric();
+    const capped = Math.min(Math.max(0, Number(rawAmount) || 0), subtotal > 0 ? subtotal : Math.max(0, Number(rawAmount) || 0));
+    const pct = subtotal > 0 ? Math.round((capped / subtotal) * 10000) / 100 : 0;
+    setDiscountAmountJod(String(capped));
+    setDiscountPercentage(pct);
+  };
+
   const getProductPrice = (product: typeof products[0]) => Number(product.sellPrice) || 0;
 
   const handleAddSale = async () => {
@@ -1022,9 +1050,11 @@ export default function Sales() {
       }
     }
 
-    // Apply discount percentage
+    // Apply discount (percentage + fixed JOD amount stay in sync)
     const subtotal = total;
-    const discountAmount = Math.round(subtotal * (Math.min(100, Math.max(0, Number(discountPercentage))) / 100) * 100) / 100;
+    const discountAmount = Math.round((parseFloat(discountAmountJod) || 0) * 100) / 100;
+    const discountPct =
+      subtotal > 0 ? Math.round((discountAmount / subtotal) * 10000) / 100 : Math.min(100, Math.max(0, Number(discountPercentage) || 0));
     const finalTotal = Math.round((subtotal - discountAmount) * 100) / 100;
     total = finalTotal;
 
@@ -1129,7 +1159,7 @@ export default function Sales() {
       })),
       total: total,
       discount: discountAmount,
-      discount_percentage: Math.min(100, Math.max(0, Number(discountPercentage))),
+      discount_percentage: discountPct,
       discount_amount: discountAmount,
       final_total: total,
       paymentMethod: paymentMethodApi as any,
@@ -1158,6 +1188,7 @@ export default function Sales() {
     setEditingSaleId(null);
     setEditingSaleOriginalQtyByProduct({});
     setDiscountPercentage(0);
+    setDiscountAmountJod("0");
     setSelectedCustomerId("");
     setSelectedItems([]);
     setPaymentType("كاش");
@@ -1723,6 +1754,7 @@ export default function Sales() {
     setSelectedSellerId(String(sale.employeeId || user?.id || ""));
     setSelectedCustomerId(sale.customer.id);
     setDiscountPercentage(sale.discount_percentage ?? 0);
+    setDiscountAmountJod(String(Number(sale.discount) || 0));
     setSaleNotes(sale.notes ?? "");
     setPaymentType(sale.paymentType);
     setPriceLevel(sale.priceLevel);
@@ -2287,17 +2319,9 @@ export default function Sales() {
                     })}
                     {(() => {
                       try {
-                        const effTotal = (manualTotal && parseFloat(manualTotal) > 0)
-                          ? parseFloat(manualTotal)
-                          : (() => {
-                              const raw = selectedItems.reduce((acc, item) => {
-                                const itemTotal = (Number(item.sellingPrice) || 0) * (Number(item.quantity) || 0);
-                                return acc + (isNaN(itemTotal) ? 0 : itemTotal);
-                              }, 0);
-                              return Math.round(raw * 100) / 100;
-                            })();
+                        const effTotal = getSubtotalNumeric();
                         const pct = Math.min(100, Math.max(0, Number(discountPercentage)));
-                        const discAmt = Math.round(effTotal * (pct / 100) * 100) / 100;
+                        const discAmt = Math.round((parseFloat(discountAmountJod) || 0) * 100) / 100;
                         const finalT = Math.round((effTotal - discAmt) * 100) / 100;
                         return (
                           <div className="pt-3 mt-3 border-t border-border space-y-2">
@@ -2305,20 +2329,36 @@ export default function Sales() {
                               <span className="font-bold text-lg">{t("الإجمالي قبل الخصم", "Subtotal")}</span>
                               <span className="font-bold text-xl text-primary">{formatMoney(effTotal)} د.أ</span>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <Label className="text-sm whitespace-nowrap">{t("الخصم (%)", "Discount %")}</Label>
                               <Input
                                 type="number"
                                 min={0}
                                 max={100}
+                                step={0.01}
                                 value={discountPercentage}
-                                onChange={(e) => setDiscountPercentage(Number(clampNonNegative(e.target.value, false, 0)))}
+                                onChange={(e) => applyDiscountPercent(Number(clampNonNegative(e.target.value, false, 0)))}
                                 placeholder="0"
                                 className="w-20 text-center"
                               />
                               <span className="text-sm">%</span>
-                              <span className="text-sm text-muted-foreground">{t("قيمة الخصم", "Discount")}: {formatMoney(discAmt)} د.أ</span>
+                              <Label className="text-sm whitespace-nowrap">{t("الخصم (د.أ)", "Discount (JOD)")}</Label>
+                              <Input
+                                type="number"
+                                min={0}
+                                step={0.01}
+                                value={discountAmountJod}
+                                onChange={(e) => applyDiscountAmount(parseFloat(clampNonNegative(e.target.value)) || 0)}
+                                placeholder="0"
+                                className="w-24 text-center"
+                              />
+                              <span className="text-sm text-muted-foreground">د.أ</span>
                             </div>
+                            {(pct > 0 || discAmt > 0) && (
+                              <p className="text-xs text-muted-foreground">
+                                {t("الخصم المطبّق", "Applied discount")}: {formatMoney(pct)}% — {formatMoney(discAmt)} د.أ
+                              </p>
+                            )}
                             <div className="flex items-center justify-between pt-1 border-t border-dashed border-border">
                               <span className="font-bold text-lg">{t("المجموع النهائي", "Grand Total")}</span>
                               <span className="font-bold text-xl text-success">{formatMoney(finalT)} د.أ</span>
@@ -2441,11 +2481,8 @@ export default function Sales() {
                       />
                       {paidAmount && (() => {
                         try {
-                          const effTotal = (manualTotal && parseFloat(manualTotal) > 0)
-                            ? parseFloat(manualTotal)
-                            : calculateTotal();
-                          const pct = Math.min(100, Math.max(0, Number(discountPercentage)));
-                          const discAmt = Math.round(effTotal * (pct / 100) * 100) / 100;
+                          const effTotal = getSubtotalNumeric();
+                          const discAmt = Math.round((parseFloat(discountAmountJod) || 0) * 100) / 100;
                           const finalTotalVal = Math.round((effTotal - discAmt) * 100) / 100;
                           return (
                             <p className="text-xs text-muted-foreground mt-1">
