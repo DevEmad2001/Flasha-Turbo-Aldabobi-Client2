@@ -1,4 +1,5 @@
 import { formatPaymentBreakdownDisplay, payMethodLabelAr } from "./splitPaymentDisplay";
+import { shouldUseDirectPrint, sendDirectPrintFromHtml } from "./directPrint";
 
 /** Default logo on printed sales invoices and daily receipts (used when no configured logo). */
 export const DEFAULT_INVOICE_LOGO_URL = "/logorepictnew.png";
@@ -243,7 +244,7 @@ function scheduleIframePrint(win: Window, doc: Document, onFail: () => void): vo
 }
 
 /** Opens the print dialog without closing before the user finishes (print() is non-blocking). */
-export function openPrintDocument(html: string): void {
+function openPrintDocumentInternal(html: string): void {
   const prepared = preparePrintHtml(html);
 
   // Phones / thermal Bluetooth: dedicated document via blob URL — avoids printing the app shell or about:blank.
@@ -291,6 +292,17 @@ export function openPrintDocument(html: string): void {
     cleanup();
     if (!openPrintBlob(prepared)) openPrintPopup(prepared);
   });
+}
+
+/** Opens print — uses direct BLE ESC/POS when enabled, otherwise browser print dialog. */
+export function openPrintDocument(html: string): void {
+  if (shouldUseDirectPrint()) {
+    void sendDirectPrintFromHtml(html).catch(() => {
+      openPrintDocumentInternal(html);
+    });
+    return;
+  }
+  openPrintDocumentInternal(html);
 }
 
 /** Fallback when iframe/blob printing is blocked — tab stays open until the user closes it. */

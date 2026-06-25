@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { useNavigate } from "react-router-dom";
 import { Settings, Loader2, ArrowRight } from "lucide-react";
 import { toast } from "sonner";
+import { DirectPrintSettingsCard } from "@/components/DirectPrintSettings";
 
 const MIN_MINUTES = 1;
 const MAX_MINUTES = 24 * 60;
@@ -80,7 +81,7 @@ export default function AppSettings() {
   };
 
   return (
-    <div className="app-page-root max-w-lg mx-auto space-y-6 animate-fade-in px-2 sm:px-4" dir={isRTL ? "rtl" : "ltr"}>
+    <div className="app-page-root max-w-2xl mx-auto space-y-6 animate-fade-in px-2 sm:px-4" dir={isRTL ? "rtl" : "ltr"}>
       <div className="flex items-center gap-2">
         <Settings className="h-7 w-7 text-primary shrink-0" />
         <h1 className="text-xl font-bold">{t("إعدادات النظام", "System settings")}</h1>
@@ -161,6 +162,8 @@ export default function AppSettings() {
           </form>
         </CardContent>
       </Card>
+
+      <DirectPrintSettingsCard />
     </div>
   );
 }
