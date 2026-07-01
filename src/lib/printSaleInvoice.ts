@@ -131,7 +131,18 @@ function waitForImages(root: ParentNode, cb: () => void): void {
   let done = 0;
   const tick = () => {
     done += 1;
-    if (done >= imgs.length) cb();
+    if (done >= imgs.length) {
+      void (async () => {
+        for (const img of imgs) {
+          try {
+            if (img.decode) await img.decode();
+          } catch {
+            /* ignore decode errors */
+          }
+        }
+        cb();
+      })();
+    }
   };
   imgs.forEach((img) => {
     if (img.complete) tick();
@@ -248,30 +259,30 @@ function scheduleIframePrint(win: Window, doc: Document, onFail: () => void): vo
   setTimeout(triggerPrint, 500);
 }
 
-/** Opens the print dialog without closing before the user finishes (print() is non-blocking). */
+/** Opens the print dialog once — hidden off-screen on desktop (no iframe flash). */
 function openPrintDocumentInternal(html: string): void {
-  const prepared = preparePrintHtml(html);
+  // Image receipts and desktop: one print dialog via hidden main-window root.
+  if (printViaMainWindow(html)) return;
 
-  // Phones / thermal Bluetooth: dedicated document via blob URL — avoids printing the app shell or about:blank.
+  const preparedWithScript = preparePrintHtml(html);
+
   if (isIOSDevice() || isMobilePrintDevice()) {
-    if (openPrintBlob(prepared)) return;
-    if (printViaMainWindow(prepared)) return;
-    openPrintPopup(prepared);
+    if (openPrintBlob(preparedWithScript)) return;
+    openPrintPopup(preparedWithScript);
     return;
   }
 
   const iframe = document.createElement("iframe");
   iframe.setAttribute("aria-hidden", "true");
   iframe.title = "print";
-  // Avoid visibility:hidden — some browsers print the parent page instead of a hidden iframe.
   iframe.style.cssText =
-    "position:fixed;left:0;top:0;width:80mm;height:100vh;border:0;margin:0;padding:0;opacity:0;pointer-events:none;z-index:-1;overflow:hidden";
+    "position:fixed;left:-10000px;top:0;width:0;height:0;border:0;margin:0;padding:0;opacity:0;pointer-events:none;z-index:-9999;overflow:hidden";
   document.body.appendChild(iframe);
 
   const win = iframe.contentWindow;
   if (!win) {
     document.body.removeChild(iframe);
-    openPrintPopup(html);
+    openPrintPopup(preparedWithScript);
     return;
   }
 
@@ -288,14 +299,14 @@ function openPrintDocumentInternal(html: string): void {
 
   const doc = win.document;
   doc.open();
-  doc.write(prepared);
+  doc.write(html);
   doc.close();
 
   win.onafterprint = () => setTimeout(cleanup, 2000);
 
   scheduleIframePrint(win, doc, () => {
     cleanup();
-    if (!openPrintBlob(prepared)) openPrintPopup(prepared);
+    if (!openPrintBlob(preparedWithScript)) openPrintPopup(preparedWithScript);
   });
 }
 

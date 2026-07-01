@@ -45,46 +45,49 @@ export async function htmlToPngDataUrl(html: string): Promise<string> {
   const { styles, body } = parsePrintHtml(html);
   const thermal = isThermalReceiptHtml(html);
 
-  const host = document.createElement("div");
-  host.setAttribute("aria-hidden", "true");
-  host.style.cssText =
-    "position:fixed;left:-10000px;top:0;z-index:-1;pointer-events:none;opacity:0;overflow:visible;";
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("aria-hidden", "true");
+  iframe.title = "receipt-capture";
+  iframe.style.cssText =
+    "position:fixed;left:-10000px;top:0;width:0;height:0;border:0;visibility:hidden;pointer-events:none;";
 
-  const styleEl = document.createElement("style");
-  styleEl.textContent = `
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentDocument;
+  if (!doc) {
+    iframe.remove();
+    throw new Error("Capture iframe unavailable");
+  }
+
+  doc.open();
+  doc.write(`<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="UTF-8"><style>
     ${styles}
+    html, body { margin: 0; padding: 0; background: #fff !important; }
     .__flasha_capture_root__ {
       background: #fff !important;
       color: #000 !important;
       font-family: system-ui, "Segoe UI", Tahoma, "Tajawal", Arial, sans-serif !important;
       direction: rtl;
+      width: ${thermal ? `${THERMAL_CSS_WIDTH_PX}px` : "794px"};
+      max-width: ${thermal ? `${THERMAL_CSS_WIDTH_PX}px` : "794px"};
     }
-  `;
-  host.appendChild(styleEl);
+  </style></head><body><div class="__flasha_capture_root__">${body}</div></body></html>`);
+  doc.close();
 
-  const content = document.createElement("div");
-  content.className = "__flasha_capture_root__";
-  if (thermal) {
-    content.style.width = `${THERMAL_CSS_WIDTH_PX}px`;
-    content.style.maxWidth = `${THERMAL_CSS_WIDTH_PX}px`;
-  } else {
-    content.style.width = "794px";
-    content.style.maxWidth = "794px";
+  const content = doc.querySelector(".__flasha_capture_root__") as HTMLElement | null;
+  if (!content) {
+    iframe.remove();
+    throw new Error("Capture root missing");
   }
-  content.style.background = "#fff";
-  content.innerHTML = body;
-  host.appendChild(content);
-
-  document.body.appendChild(host);
 
   try {
-    await waitForImages(host);
+    await waitForImages(doc);
     try {
-      await document.fonts?.ready;
+      await doc.fonts?.ready;
     } catch {
       /* fonts API unavailable */
     }
-    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setTimeout(r, 80));
 
     return await toPng(content, {
       pixelRatio: CAPTURE_PIXEL_RATIO,
@@ -93,7 +96,7 @@ export async function htmlToPngDataUrl(html: string): Promise<string> {
       skipAutoScale: false,
     });
   } finally {
-    host.remove();
+    iframe.remove();
   }
 }
 
