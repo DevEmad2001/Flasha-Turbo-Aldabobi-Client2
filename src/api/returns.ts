@@ -76,7 +76,10 @@ export const updateReturnStatus = async (id: string, status: string, adminAction
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ status, adminAction })
   });
-  if (!response.ok) throw new Error('Failed to update return status');
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.error || 'Failed to update return status');
+  }
   return response.json();
 };
 

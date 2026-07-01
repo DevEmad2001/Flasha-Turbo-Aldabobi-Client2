@@ -1580,7 +1580,7 @@ app.put('/sales/:id', (req, res) => {
   db.serialize(() => {
     db.run('BEGIN TRANSACTION');
 
-    db.get('SELECT paidAmount, employeeId, employeeName, mainStockSale FROM sales WHERE id = ?', [req.params.id], (getErr, prevRow) => {
+    db.get('SELECT paidAmount, employeeId, employeeName, mainStockSale, status FROM sales WHERE id = ?', [req.params.id], (getErr, prevRow) => {
       if (getErr) {
         db.run('ROLLBACK');
         return res.status(400).json({ error: getErr.message });
@@ -1722,10 +1722,11 @@ app.put('/sales/:id', (req, res) => {
             if (!pid) continue;
             newByPid[pid] = (newByPid[pid] || 0) + (Number(p.quantity) || 0);
           }
+          const isSuspendedEdit = String(prevRow?.status || '').trim() === 'suspended';
           for (const pid of Object.keys(oldByPid)) {
             const oq = oldByPid[pid];
             const nq = newByPid[pid] || 0;
-            if (nq < oq) {
+            if (nq < oq && !isSuspendedEdit) {
               return fail(
                 'لا يمكن تقليل كمية المنتجات في الفاتورة. استخدم المرتجع لتنقيص الكمية.'
               );
@@ -4672,40 +4673,36 @@ app.patch('/returns/:id/status', (req, res) => {
                   return;
                 }
                 if (pid.toLowerCase().startsWith('ext:')) {
-                  const empId = String(retRow.employeeId || '');
                   const extId = pid.replace(/^ext:/i, '').trim();
-                  applyEmployeeWarehouseExtDelta(empId, pid, -qty, (dedErr) => {
-                    if (dedErr && !firstDamageErr) firstDamageErr = dedErr;
-                    db.get(
-                      'SELECT productName, priceMin FROM external_purchases WHERE id = ?',
-                      [extId],
-                      (extErr, extRow) => {
-                        if (extErr && !firstDamageErr) firstDamageErr = extErr;
-                        const unitPrice = Number(extRow?.priceMin) || 0;
-                        recordDamageAuditTrail(
-                          {
-                            productId: pid,
-                            productName: item.productName || extRow?.productName || pid,
-                            quantity: qty,
-                            unitPrice,
-                            reason: damageReason,
-                            sourceType: DAMAGE_SOURCE_RETURN,
-                            sourceId: String(returnId),
-                            createdBy: retRow.employeeName || null,
-                            notes: `returnType=${retRow.returnType};exchange=1;ext=1`,
-                            employeeId: retRow.employeeId,
-                            employeeName: retRow.employeeName,
-                            createdAt: ts,
-                          },
-                          (dErr) => {
-                            if (dErr && !firstDamageErr) firstDamageErr = dErr;
-                            pending--;
-                            if (pending === 0) next(firstDamageErr);
-                          }
-                        );
-                      }
-                    );
-                  });
+                  db.get(
+                    'SELECT productName, priceMin FROM external_purchases WHERE id = ?',
+                    [extId],
+                    (extErr, extRow) => {
+                      if (extErr && !firstDamageErr) firstDamageErr = extErr;
+                      const unitPrice = Number(extRow?.priceMin) || 0;
+                      recordDamageAuditTrail(
+                        {
+                          productId: pid,
+                          productName: item.productName || extRow?.productName || pid,
+                          quantity: qty,
+                          unitPrice,
+                          reason: damageReason,
+                          sourceType: DAMAGE_SOURCE_RETURN,
+                          sourceId: String(returnId),
+                          createdBy: retRow.employeeName || null,
+                          notes: `returnType=${retRow.returnType};ext=1`,
+                          employeeId: retRow.employeeId,
+                          employeeName: retRow.employeeName,
+                          createdAt: ts,
+                        },
+                        (dErr) => {
+                          if (dErr && !firstDamageErr) firstDamageErr = dErr;
+                          pending--;
+                          if (pending === 0) next(firstDamageErr);
+                        }
+                      );
+                    }
+                  );
                   return;
                 }
                 resolveProductCostForDamage(pid, (costErr, unitPrice, resolvedName) => {
@@ -4720,7 +4717,7 @@ app.patch('/returns/:id/status', (req, res) => {
                       sourceType: DAMAGE_SOURCE_RETURN,
                       sourceId: String(returnId),
                       createdBy: retRow.employeeName || null,
-                      notes: `returnType=${retRow.returnType};exchange=1`,
+                      notes: `returnType=${retRow.returnType}`,
                       employeeId: retRow.employeeId,
                       employeeName: retRow.employeeName,
                       createdAt: ts,

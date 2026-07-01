@@ -1,5 +1,10 @@
 import { formatPaymentBreakdownDisplay, payMethodLabelAr } from "./splitPaymentDisplay";
-import { shouldUseDirectPrint, sendDirectPrintFromHtml } from "./directPrint";
+import { shouldUseDirectPrint, sendDirectPrintFromHtml, sendDirectPrintFromPng } from "./directPrint";
+import {
+  buildImagePrintHtml,
+  htmlToPngDataUrl,
+  isThermalReceiptHtml,
+} from "./printAsImage";
 
 /** Default logo on printed sales invoices and daily receipts (used when no configured logo). */
 export const DEFAULT_INVOICE_LOGO_URL = "/logorepictnew.png";
@@ -294,8 +299,15 @@ function openPrintDocumentInternal(html: string): void {
   });
 }
 
-/** Opens print — uses direct BLE ESC/POS when enabled, otherwise browser print dialog. */
+/** Opens print — renders receipt as PNG first (Arabic-safe), then print dialog or BLE raster. */
 export function openPrintDocument(html: string): void {
+  void openPrintDocumentAsImage(html).catch((err) => {
+    console.warn("Image print failed, falling back to HTML:", err);
+    openPrintDocumentLegacy(html);
+  });
+}
+
+function openPrintDocumentLegacy(html: string): void {
   if (shouldUseDirectPrint()) {
     void sendDirectPrintFromHtml(html).catch(() => {
       openPrintDocumentInternal(html);
@@ -303,6 +315,18 @@ export function openPrintDocument(html: string): void {
     return;
   }
   openPrintDocumentInternal(html);
+}
+
+async function openPrintDocumentAsImage(html: string): Promise<void> {
+  const thermal = isThermalReceiptHtml(html);
+  const pngDataUrl = await htmlToPngDataUrl(html);
+  const imageHtml = buildImagePrintHtml(pngDataUrl, thermal);
+
+  if (shouldUseDirectPrint()) {
+    await sendDirectPrintFromPng(pngDataUrl);
+    return;
+  }
+  openPrintDocumentInternal(imageHtml);
 }
 
 /** Fallback when iframe/blob printing is blocked — tab stays open until the user closes it. */

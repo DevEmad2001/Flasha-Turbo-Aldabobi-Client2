@@ -679,6 +679,15 @@ export default function Sales() {
   // Prevent double submit on complete sale
   const [isSaleSubmitting, setIsSaleSubmitting] = useState(false);
 
+  const editingSaleIsSuspended = useMemo(() => {
+    if (!editingSaleId) return false;
+    const orig = apiSales.find((s) => String(s.id) === String(editingSaleId));
+    if (!orig) return paymentType === "فاتورة معلقة";
+    const st = String((orig as { status?: string }).status || "").trim().toLowerCase();
+    const pm = String((orig as { paymentMethod?: string }).paymentMethod || "").trim().toLowerCase();
+    return st === "suspended" || pm === "suspended";
+  }, [editingSaleId, apiSales, paymentType]);
+
   // Load employee external inventory
   const { data: externalInventory = [] } = useQuery({
     queryKey: ['externalInventory', selectedSellerId],
@@ -1049,7 +1058,11 @@ export default function Sales() {
       }
     }
 
-    if (editingSaleId && Object.keys(editingSaleOriginalQtyByProduct).length > 0) {
+    if (
+      editingSaleId &&
+      !editingSaleIsSuspended &&
+      Object.keys(editingSaleOriginalQtyByProduct).length > 0
+    ) {
       const newQtyByProduct: Record<string, number> = {};
       for (const it of selectedItems) {
         const pid = String(it.productId);
@@ -1335,7 +1348,9 @@ export default function Sales() {
     try {
       const pid = String(productId ?? "");
       const editFloor =
-        editingSaleId ? Number(editingSaleOriginalQtyByProduct?.[pid]) || 0 : 0;
+        editingSaleId && !editingSaleIsSuspended
+          ? Number(editingSaleOriginalQtyByProduct?.[pid]) || 0
+          : 0;
 
       if (quantity <= 0) {
         if (editFloor > 0) {
@@ -1383,6 +1398,8 @@ export default function Sales() {
           });
         }
         cappedQty = Math.min(Math.max(quantity, editFloor), maxQty);
+      } else if (editingSaleIsSuspended && editingSaleId) {
+        cappedQty = Math.min(Math.max(quantity, 0), maxQty);
       } else {
         cappedQty = Math.min(quantity, maxQty);
         if (quantity > maxQty) {
@@ -2232,7 +2249,9 @@ export default function Sales() {
                       const available = isExternal ? getExternalRemaining(item.productId) : getAvailableForProduct(item.productId);
                       const atMax = item.quantity >= available;
                       const editFloorQty =
-                        editingSaleId ? Number(editingSaleOriginalQtyByProduct[String(item.productId)]) || 0 : 0;
+                        editingSaleId && !editingSaleIsSuspended
+                          ? Number(editingSaleOriginalQtyByProduct[String(item.productId)]) || 0
+                          : 0;
                       const atEditFloor = editFloorQty > 0 && item.quantity <= editFloorQty;
                       
                       return (

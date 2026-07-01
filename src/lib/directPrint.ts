@@ -1,5 +1,8 @@
 /** Direct thermal printing settings & Web Bluetooth ESC/POS helpers (per-device, localStorage). */
 
+import { encodeWindows1256 } from "./escPosEncoding";
+import { pngDataUrlToEscPosRaster } from "./printAsImage";
+
 export type PrinterConnectionType = "bluetooth" | "usb" | "serial" | "system";
 
 export type PaperWidthMm = 58 | 80;
@@ -167,12 +170,27 @@ function concatBytes(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-function textEncoder(s: string): Uint8Array {
-  return new TextEncoder().encode(s);
-}
-
 function escInit(): Uint8Array {
   return new Uint8Array([0x1b, 0x40]);
+}
+
+/** Disable GB2312/GBK mode on Chinese-made thermal printers (otherwise UTF-8 Arabic prints as Chinese). */
+function escCancelChineseMode(): Uint8Array {
+  return new Uint8Array([0x1c, 0x2e]);
+}
+
+/** Arabic international character set (ESC R 13). */
+function escSelectArabicCharset(): Uint8Array {
+  return new Uint8Array([0x1b, 0x52, 13]);
+}
+
+/** Windows-1256 code page — matches encodeWindows1256() (ESC t 46 on Epson-compatible printers). */
+function escSelectWindows1256CodePage(): Uint8Array {
+  return new Uint8Array([0x1b, 0x74, 46]);
+}
+
+function escArabicPrintSetup(): Uint8Array {
+  return concatBytes(escInit(), escCancelChineseMode(), escSelectArabicCharset(), escSelectWindows1256CodePage());
 }
 
 function escAlignCenter(): Uint8Array {
@@ -196,7 +214,7 @@ function escCut(partial = false): Uint8Array {
 }
 
 function escLine(text: string): Uint8Array {
-  return textEncoder(`${text}\n`);
+  return concatBytes(encodeWindows1256(`${text}\n`));
 }
 
 async function writeEscPos(data: Uint8Array): Promise<void> {
@@ -238,6 +256,20 @@ function htmlBodyToPlainText(html: string): string {
     .trim();
 }
 
+export async function sendDirectPrintFromPng(pngDataUrl: string): Promise<void> {
+  const settings = getDirectPrintSettings();
+  const raster = await pngDataUrlToEscPosRaster(pngDataUrl, settings.paperWidthMm);
+  const parts: Uint8Array[] = [
+    escInit(),
+    escAlignCenter(),
+    raster,
+    escFeed(4),
+  ];
+  if (settings.cutAfterPrint) parts.push(escCut(false));
+
+  await writeEscPos(concatBytes(...parts));
+}
+
 export async function sendDirectPrintFromHtml(html: string): Promise<void> {
   const settings = getDirectPrintSettings();
   const text = htmlBodyToPlainText(html);
@@ -253,7 +285,7 @@ export async function sendDirectPrintFromHtml(html: string): Promise<void> {
     return chunks;
   });
 
-  const parts: Uint8Array[] = [escInit(), escAlignLeft()];
+  const parts: Uint8Array[] = [escArabicPrintSetup(), escAlignLeft()];
   for (const line of lines) {
     parts.push(escLine(line));
   }
@@ -272,7 +304,7 @@ export async function printDirectTestReceipt(language: "ar" | "en"): Promise<voi
   const now = new Date().toLocaleString(isAr ? "ar-EG" : "en-US");
 
   const parts: Uint8Array[] = [
-    escInit(),
+    escArabicPrintSetup(),
     escAlignCenter(),
     escBold(true),
     escLine(company),
