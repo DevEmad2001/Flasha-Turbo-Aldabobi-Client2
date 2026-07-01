@@ -1365,6 +1365,23 @@ app.get('/sales/employee/:id', (req, res) => {
   });
 });
 
+app.get('/sales/:id', (req, res) => {
+  const saleId = String(req.params.id || '').trim();
+  if (!saleId) return res.status(400).json({ error: 'Sale id required' });
+
+  db.get(`SELECT * FROM sales WHERE ${sqlTextEq('id')}`, [saleId], (err, sale) => {
+    if (err) return res.status(400).json({ error: err.message });
+    if (!sale) return res.status(404).json({ error: 'الفاتورة غير موجودة' });
+    if (!enforceEmployeeOwner(req, res, sale.employeeId, 'manage_sales')) return;
+
+    hydrateSalesRows([sale], (hydrateErr, results) => {
+      if (hydrateErr) return res.status(500).json({ error: hydrateErr.message });
+      if (!results || !results.length) return res.status(404).json({ error: 'الفاتورة غير موجودة' });
+      res.json(results[0]);
+    });
+  });
+});
+
 app.get('/sales/:id/exchange-eligibility', (req, res) => {
   const saleId = req.params.id;
   db.get(`SELECT employeeId FROM sales WHERE ${sqlTextEq('id')}`, [saleId], (err, sale) => {

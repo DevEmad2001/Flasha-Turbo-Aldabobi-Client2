@@ -59,10 +59,11 @@ export const getSales = async (employeeId?: string): Promise<Sale[]> => {
 
 // GET /sales/:id
 export const getSale = async (id: string): Promise<Sale | undefined> => {
-  const response = await fetch(`${API_BASE_URL}/sales/${id}`);
+  const response = await fetch(`${API_BASE_URL}/sales/${encodeURIComponent(id)}`);
   if (!response.ok) {
     if (response.status === 404) return undefined;
-    throw new Error('Failed to fetch sale');
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error((errorData as { error?: string }).error || 'Failed to fetch sale');
   }
   return response.json();
 };

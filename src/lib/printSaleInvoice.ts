@@ -255,8 +255,16 @@ function scheduleIframePrint(win: Window, doc: Document, onFail: () => void): vo
   } else {
     win.addEventListener("load", () => setTimeout(triggerPrint, 150), { once: true });
   }
-  // doc.write/close often fires load before the listener is attached
-  setTimeout(triggerPrint, 500);
+}
+
+/** Single print dialog for PNG receipt HTML (no iframe / no duplicate scripts). */
+function printImageReceiptOnce(imageHtml: string): void {
+  if (printViaMainWindow(imageHtml)) return;
+  const prepared = preparePrintHtml(imageHtml);
+  if (isIOSDevice() || isMobilePrintDevice()) {
+    if (openPrintBlob(prepared)) return;
+  }
+  openPrintPopup(prepared);
 }
 
 /** Opens the print dialog once — hidden off-screen on desktop (no iframe flash). */
@@ -337,7 +345,7 @@ async function openPrintDocumentAsImage(html: string): Promise<void> {
     await sendDirectPrintFromPng(pngDataUrl);
     return;
   }
-  openPrintDocumentInternal(imageHtml);
+  printImageReceiptOnce(imageHtml);
 }
 
 /** Fallback when iframe/blob printing is blocked — tab stays open until the user closes it. */
