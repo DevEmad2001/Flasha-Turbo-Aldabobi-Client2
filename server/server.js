@@ -2386,6 +2386,69 @@ const applyEmployeeWarehouseDelta = (employeeId, productId, delta, cb) => {
   return upsertEmployeeWarehouseFromProduct(employeeId, productId, d, cb);
 };
 
+/** خصم مخزون موظف لإرجاع مستودعي — يُزامن صف employee_warehouses من الحركات إن كان الجدول ناقصاً */
+const deductEmployeeWarehouseForWarehouseReturn = (employeeId, productId, qty, cb) => {
+  const eid = String(employeeId || '').trim();
+  const pid = String(productId || '').trim();
+  const need = Math.abs(Number(qty) || 0);
+  if (!eid || !pid || need === 0) return cb(null);
+
+  const insufficientMsg = (computedQty) =>
+    `تعذر خصم المنتج ${pid} من مخزون الموظف: الرصيد المتاح ${computedQty} والمطلوب ${need}. ` +
+    (computedQty <= 0
+      ? 'تأكد أن نوع الإرجاع «عميل» إن كان المنتج مرتجعاً من فاتورة بيع (وليس «مستودعي»).'
+      : 'قد يكون تم بيع أو تحويل الكمية بعد إنشاء الطلب — راجع مستودع الموظف أو أعد المزامنة.');
+
+  const tryDeduct = (onFail) => {
+    applyEmployeeWarehouseDelta(eid, pid, -need, (dedErr) => {
+      if (!dedErr) return cb(null);
+      if (typeof onFail !== 'function') return cb(dedErr);
+      onFail(dedErr);
+    });
+  };
+
+  tryDeduct((firstErr) => {
+    getEmployeeProductStock(eid, pid)
+      .then((computed) => {
+        const computedQty = Math.max(0, Number(computed) || 0);
+        if (computedQty < need) return cb(new Error(insufficientMsg(computedQty)));
+
+        db.get(
+          `SELECT COALESCE(quantity, 0) as quantity FROM employee_warehouses
+           WHERE ${sqlTextEq('employeeId')} AND ${sqlTextEq('productId')}`,
+          [eid, pid],
+          (rowErr, row) => {
+            if (rowErr) return cb(firstErr);
+            const tableQty = Math.max(0, Number(row?.quantity) || 0);
+            if (tableQty >= need) return cb(firstErr);
+
+            db.get(
+              `SELECT cost, priceVip, priceMid, priceLow FROM products WHERE ${sqlTextEq('id')}`,
+              [pid],
+              (prodErr, prod) => {
+                if (prodErr || !prod) return cb(firstErr);
+                upsertEmployeeWarehouseSnapshot(
+                  eid,
+                  pid,
+                  computedQty,
+                  prod.cost,
+                  prod.priceVip,
+                  prod.priceMid,
+                  prod.priceLow,
+                  (snapErr) => {
+                    if (snapErr) return cb(firstErr);
+                    tryDeduct(() => cb(firstErr));
+                  }
+                );
+              }
+            );
+          }
+        );
+      })
+      .catch(() => cb(firstErr));
+  });
+};
+
 /** بيع المدير من المخزون العام: خصم من products.stock */
 const applyMainWarehouseProductSaleDelta = (productId, saleQty, cb) => {
   const q = Math.abs(Number(saleQty) || 0);
@@ -4907,7 +4970,7 @@ app.patch('/returns/:id/status', (req, res) => {
                       (err) => done(err)
                     );
                   } else {
-                    applyEmployeeWarehouseDelta(empId, pid, -qty, (err) => done(err));
+                    deductEmployeeWarehouseForWarehouseReturn(empId, pid, qty, (err) => done(err));
                   }
                 } else {
                   done(null);

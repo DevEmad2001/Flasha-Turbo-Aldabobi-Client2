@@ -17,7 +17,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getCustomers, createCustomer, updateCustomer, deleteCustomer, getCustomerStatement, type Customer, type CustomerStatement } from "@/api/customers";
 import { getSale, type Sale } from "@/api/sales";
 import { exportExcelFile } from "@/lib/exportExcel";
-import { mapApiSaleToPrint, printCustomerStatement, printSaleInvoice } from "@/lib/printSaleInvoice";
+import { printApiSaleInvoice, printCustomerStatement } from "@/lib/printSaleInvoice";
 import { useToast } from "@/hooks/use-toast";
 import PageWrapper from "@/components/PageWrapper";
 import { Badge } from "@/components/ui/badge";
@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/table";
 
 export default function Customers() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { user, hasPermission } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -178,9 +178,11 @@ export default function Customers() {
 
   const printViewingInvoice = () => {
     if (!viewingSale) return;
-    const printData = mapApiSaleToPrint(viewingSale as unknown as Record<string, unknown>);
-    printData.paymentType = payMethodLabel(viewingSale.paymentMethod);
-    printSaleInvoice(printData, viewingSale.employeeName);
+    printApiSaleInvoice(viewingSale as unknown as Record<string, unknown>, {
+      employeeName: viewingSale.employeeName,
+      paymentTypeLabel: payMethodLabel(viewingSale.paymentMethod),
+      language: language === "en" ? "en" : "ar",
+    });
   };
 
   const statementInvoiceIds = statement?.transactions

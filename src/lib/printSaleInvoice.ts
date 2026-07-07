@@ -1,9 +1,13 @@
-import { formatPaymentBreakdownDisplay, payMethodLabelAr } from "./splitPaymentDisplay";
-import { shouldUseDirectPrint, sendDirectPrintFromHtml, sendDirectPrintFromPng } from "./directPrint";
+import { toast } from "sonner";
+import { formatPaymentBreakdownDisplay, payMethodLabelAr, payMethodLabelEn } from "./splitPaymentDisplay";
+import { shouldUseDirectPrint, sendDirectPrintFromPng, tryBluetoothThermalPrint, isMobileThermalPrintContext, isWebBluetoothSupported, getDirectPrintSettings } from "./directPrint";
 import {
   buildImagePrintHtml,
+  dataUrlToBlobUrl,
   htmlToPngDataUrl,
   isThermalReceiptHtml,
+  validateReceiptPng,
+  waitForImageElement,
 } from "./printAsImage";
 
 /** Default logo on printed sales invoices and daily receipts (used when no configured logo). */
@@ -108,103 +112,62 @@ function isIOSDevice(): boolean {
   return /iPhone|iPad|iPod/i.test(navigator.userAgent || "");
 }
 
-function parsePrintHtml(html: string): { styles: string; body: string } {
-  const styleBlocks: string[] = [];
-  const styleRegex = /<style[^>]*>([\s\S]*?)<\/style>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = styleRegex.exec(html)) !== null) {
-    styleBlocks.push(match[1]);
-  }
-  const bodyMatch = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-  return {
-    styles: styleBlocks.join("\n"),
-    body: bodyMatch?.[1] ?? html,
-  };
-}
-
-function waitForImages(root: ParentNode, cb: () => void): void {
-  const imgs = Array.from(root.querySelectorAll("img"));
-  if (imgs.length === 0) {
-    cb();
-    return;
-  }
-  let done = 0;
-  const tick = () => {
-    done += 1;
-    if (done >= imgs.length) {
-      void (async () => {
-        for (const img of imgs) {
-          try {
-            if (img.decode) await img.decode();
-          } catch {
-            /* ignore decode errors */
-          }
-        }
-        cb();
-      })();
-    }
-  };
-  imgs.forEach((img) => {
-    if (img.complete) tick();
-    else {
-      img.addEventListener("load", tick, { once: true });
-      img.addEventListener("error", tick, { once: true });
-    }
-  });
-}
-
-/** Print from the main window — required on phones so the system print picker (Bluetooth/USB) appears. */
-function printViaMainWindow(html: string): boolean {
+/** Print PNG receipt on mobile — img via blob URL, never inject data: URL into innerHTML. */
+function printPngViaMainWindow(blobUrl: string, thermal: boolean, paperWidthMm: 58 | 80, onDone?: () => void): void {
   try {
     document.getElementById(PRINT_ROOT_ID)?.remove();
     document.getElementById(PRINT_STYLE_ID)?.remove();
 
-    const { styles, body } = parsePrintHtml(html);
+    const pageSize = thermal ? `${paperWidthMm}mm auto` : "auto";
+    const imgWidth = thermal ? `${paperWidthMm}mm` : "100%";
+
     const printRoot = document.createElement("div");
     printRoot.id = PRINT_ROOT_ID;
     printRoot.setAttribute("aria-hidden", "true");
-    printRoot.innerHTML = body;
+
+    const img = document.createElement("img");
+    img.alt = "receipt";
+    img.style.cssText = `display:block;width:${imgWidth};height:auto;`;
+    printRoot.appendChild(img);
 
     const printStyle = document.createElement("style");
     printStyle.id = PRINT_STYLE_ID;
     printStyle.textContent = `
       @media print {
-        @page { margin: 0; size: 80mm auto; }
+        @page { margin: 0; size: ${pageSize}; }
         html, body {
           margin: 0 !important;
           padding: 0 !important;
-          width: 80mm !important;
-          height: auto !important;
-          overflow: visible !important;
           background: #fff !important;
         }
         body > *:not(#${PRINT_ROOT_ID}) {
           display: none !important;
-          visibility: hidden !important;
-        }
-        #${PRINT_ROOT_ID}, #${PRINT_ROOT_ID} * {
-          visibility: visible !important;
         }
         #${PRINT_ROOT_ID} {
           display: block !important;
           position: absolute !important;
           left: 0 !important;
           top: 0 !important;
-          width: 80mm !important;
-          margin: 0 auto !important;
+          width: ${thermal ? `${paperWidthMm}mm` : "auto"} !important;
+        }
+        #${PRINT_ROOT_ID} img {
+          width: ${imgWidth} !important;
+          max-width: 100% !important;
+          height: auto !important;
         }
       }
       @media screen {
         #${PRINT_ROOT_ID} {
-          position: fixed;
-          left: -10000px;
-          top: 0;
-          width: 80mm;
-          opacity: 0;
-          pointer-events: none;
+          position: fixed !important;
+          left: -9999px !important;
+          top: 0 !important;
+          width: 1px !important;
+          height: 1px !important;
+          overflow: hidden !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
         }
       }
-      ${styles}
     `;
 
     document.head.appendChild(printStyle);
@@ -214,6 +177,7 @@ function printViaMainWindow(html: string): boolean {
       try {
         printStyle.remove();
         printRoot.remove();
+        onDone?.();
       } catch {
         /* ignore */
       }
@@ -221,142 +185,99 @@ function printViaMainWindow(html: string): boolean {
 
     window.addEventListener("afterprint", () => setTimeout(cleanup, 500), { once: true });
 
-    waitForImages(printRoot, () => {
-      setTimeout(() => {
-        window.focus();
-        window.print();
-      }, 200);
-    });
-    return true;
+    img.src = blobUrl;
+    void waitForImageElement(img)
+      .then(() => {
+        setTimeout(() => {
+          window.focus();
+          window.print();
+        }, 300);
+      })
+      .catch(() => cleanup());
   } catch {
-    return false;
+    onDone?.();
   }
 }
 
-function scheduleIframePrint(win: Window, doc: Document, onFail: () => void): void {
-  let started = false;
-  const triggerPrint = () => {
-    if (started) return;
-    started = true;
-    waitForImages(doc, () => {
-      setTimeout(() => {
-        try {
-          win.focus();
-          win.print();
-        } catch {
-          onFail();
-        }
-      }, 200);
-    });
-  };
-
-  if (doc.readyState === "complete") {
-    setTimeout(triggerPrint, 150);
-  } else {
-    win.addEventListener("load", () => setTimeout(triggerPrint, 150), { once: true });
-  }
-}
-
-/** Single print dialog for PNG receipt HTML (no iframe / no duplicate scripts). */
-function printImageReceiptOnce(imageHtml: string): void {
-  if (printViaMainWindow(imageHtml)) return;
-  const prepared = preparePrintHtml(imageHtml);
-  if (isIOSDevice() || isMobilePrintDevice()) {
-    if (openPrintBlob(prepared)) return;
-  }
-  openPrintPopup(prepared);
-}
-
-/** Opens the print dialog once — hidden off-screen on desktop (no iframe flash). */
-function openPrintDocumentInternal(html: string): void {
-  // Image receipts and desktop: one print dialog via hidden main-window root.
-  if (printViaMainWindow(html)) return;
-
-  const preparedWithScript = preparePrintHtml(html);
-
-  if (isIOSDevice() || isMobilePrintDevice()) {
-    if (openPrintBlob(preparedWithScript)) return;
-    openPrintPopup(preparedWithScript);
-    return;
-  }
-
-  const iframe = document.createElement("iframe");
-  iframe.setAttribute("aria-hidden", "true");
-  iframe.title = "print";
-  iframe.style.cssText =
-    "position:fixed;left:-10000px;top:0;width:0;height:0;border:0;margin:0;padding:0;opacity:0;pointer-events:none;z-index:-9999;overflow:hidden";
-  document.body.appendChild(iframe);
-
-  const win = iframe.contentWindow;
-  if (!win) {
-    document.body.removeChild(iframe);
-    openPrintPopup(preparedWithScript);
-    return;
-  }
-
-  let cleaned = false;
-  const cleanup = () => {
-    if (cleaned) return;
-    cleaned = true;
+/** Desktop: separate print tab. Mobile thermal: BLE only (system print sends garbled text). */
+async function printPngReceipt(pngDataUrl: string, thermal: boolean, paperWidthMm: 58 | 80): Promise<void> {
+  await validateReceiptPng(pngDataUrl);
+  const blobUrl = dataUrlToBlobUrl(pngDataUrl);
+  const revokeLater = () => {
     try {
-      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      URL.revokeObjectURL(blobUrl);
     } catch {
       /* ignore */
     }
   };
+  setTimeout(revokeLater, 120_000);
 
-  const doc = win.document;
-  doc.open();
-  doc.write(html);
-  doc.close();
+  const mobile = isIOSDevice() || isMobilePrintDevice();
+  const officeFit = thermal && !mobile;
 
-  win.onafterprint = () => setTimeout(cleanup, 2000);
+  if (mobile) {
+    printPngViaMainWindow(blobUrl, thermal, paperWidthMm, revokeLater);
+    return;
+  }
 
-  scheduleIframePrint(win, doc, () => {
-    cleanup();
-    if (!openPrintBlob(preparedWithScript)) openPrintPopup(preparedWithScript);
-  });
+  const html = buildImagePrintHtml(blobUrl, thermal, officeFit, paperWidthMm);
+  const prepared = preparePrintHtml(html);
+  if (openPrintBlob(prepared)) return;
+
+  printPngViaMainWindow(blobUrl, thermal, paperWidthMm, revokeLater);
 }
 
 /** Opens print — renders receipt as PNG first (Arabic-safe), then print dialog or BLE raster. */
 export function openPrintDocument(html: string): void {
-  void openPrintDocumentAsImage(html).catch((err) => {
-    console.warn("Image print failed, falling back to HTML:", err);
-    openPrintDocumentLegacy(html);
-  });
-}
-
-function openPrintDocumentLegacy(html: string): void {
-  if (shouldUseDirectPrint()) {
-    void sendDirectPrintFromHtml(html).catch(() => {
-      openPrintDocumentInternal(html);
+  const toastId = toast.loading("جاري تحضير الفاتورة للطباعة...");
+  void openPrintDocumentAsImage(html)
+    .then(() => {
+      toast.dismiss(toastId);
+    })
+    .catch((err) => {
+      toast.dismiss(toastId);
+      console.error("Image print failed:", err);
+      toast.error("تعذّر تحضير الفاتورة للطباعة", {
+        description:
+          "استخدم Chrome وفَعّل الطباعة المباشرة بالبلوتوث من الإعدادات، ثم أعد المحاولة.",
+        duration: 8000,
+      });
     });
-    return;
-  }
-  openPrintDocumentInternal(html);
 }
 
 async function openPrintDocumentAsImage(html: string): Promise<void> {
   const thermal = isThermalReceiptHtml(html);
-  const pngDataUrl = await htmlToPngDataUrl(html);
-  const imageHtml = buildImagePrintHtml(pngDataUrl, thermal);
+  const paperWidthMm = getDirectPrintSettings().paperWidthMm;
+  const pngDataUrl = await htmlToPngDataUrl(html, thermal ? paperWidthMm : 80);
+  await validateReceiptPng(pngDataUrl);
+
+  const mobile = isMobileThermalPrintContext();
+
+  // Thermal receipts: prefer Web Bluetooth ESC/POS raster (Arabic-safe, no driver app).
+  if (thermal) {
+    if (isWebBluetoothSupported() && getDirectPrintSettings().connectionType !== "system") {
+      const sent = await tryBluetoothThermalPrint(pngDataUrl);
+      if (sent) {
+        toast.success("تم إرسال الفاتورة للطابعة");
+        return;
+      }
+      if (mobile) {
+        throw new Error(
+          "يجب ربط الطابعة الحرارية 80mm بالبلوتوث.\nالإعدادات → الطباعة المباشرة → ربط الطابعة (Chrome مطلوب)"
+        );
+      }
+    } else if (mobile) {
+      throw new Error("استخدم Chrome على الجوال واربط الطابعة الحرارية من الإعدادات");
+    }
+  }
 
   if (shouldUseDirectPrint()) {
     await sendDirectPrintFromPng(pngDataUrl);
+    toast.success("تم إرسال الفاتورة للطابعة");
     return;
   }
-  printImageReceiptOnce(imageHtml);
-}
 
-/** Fallback when iframe/blob printing is blocked — tab stays open until the user closes it. */
-function openPrintPopup(html: string): void {
-  const prepared = preparePrintHtml(html);
-  if (openPrintBlob(prepared)) return;
-  const w = window.open("", "_blank");
-  if (!w) return;
-  w.document.open();
-  w.document.write(prepared);
-  w.document.close();
+  await printPngReceipt(pngDataUrl, thermal, paperWidthMm);
 }
 
 const formatMoney = (n: number) => Math.round(n * 100) / 100;
@@ -421,6 +342,38 @@ export function mapApiSaleToPrint(sale: Record<string, unknown>): SaleForPrint {
   };
 }
 
+/** Unified sale invoice print — PNG image path for all screens (POS, Sales, Customers, daily summary). */
+export function printApiSaleInvoice(
+  sale: Record<string, unknown>,
+  options?: {
+    employeeName?: string;
+    paymentTypeLabel?: string;
+    language?: "ar" | "en";
+    notes?: string;
+  }
+): void {
+  const lang = options?.language ?? "ar";
+  const data = mapApiSaleToPrint(sale);
+
+  if (options?.paymentTypeLabel) {
+    data.paymentType = options.paymentTypeLabel;
+  } else {
+    const raw = String(sale.paymentMethod ?? data.paymentType ?? "").trim();
+    if (/^[a-z_]+$/i.test(raw)) {
+      data.paymentType = lang === "ar" ? payMethodLabelAr(raw) : payMethodLabelEn(raw);
+    }
+  }
+
+  if (options?.notes?.trim()) data.notes = options.notes.trim();
+  else if (sale.notes != null && String(sale.notes).trim()) data.notes = String(sale.notes).trim();
+
+  const employeeName =
+    options?.employeeName ??
+    String(sale.employeeName ?? "");
+
+  printSaleInvoice(data, employeeName || undefined);
+}
+
 export function printDailySalesReport(
   sales: Array<Record<string, unknown>>,
   date: string,
@@ -456,13 +409,21 @@ export function printDailySalesReport(
 <html dir="rtl" lang="ar">
 <head><meta charset="UTF-8"><title>ملخص مبيعات ${date}</title>
 <style>
-  body { font-family: Tahoma, Arial, sans-serif; font-size: 12px; padding: 16px; }
-  h1 { text-align: center; font-size: 18px; margin-bottom: 4px; }
-  .meta { text-align: center; color: #555; margin-bottom: 16px; }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { border: 1px solid #ccc; padding: 4px 6px; text-align: right; }
-  th { background: #f3f4f6; }
-  .totals { margin-top: 12px; font-weight: bold; }
+  @page { margin: 0; size: 80mm auto; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: "Tajawal", system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
+    font-size: 9px; line-height: 1.35;
+    padding: 8px 4px; width: 80mm; margin: 0 auto;
+    background: #fff; color: #000;
+  }
+  @media print { @page { margin: 0; size: 80mm auto; } body { padding: 4px; width: 80mm; } }
+  h1 { text-align: center; font-size: 12px; margin-bottom: 4px; font-weight: 700; }
+  .meta { text-align: center; color: #555; margin-bottom: 8px; font-size: 9px; }
+  table { width: 100%; border-collapse: collapse; font-size: 8px; }
+  th, td { border: 1px solid #ccc; padding: 2px 3px; text-align: right; word-break: break-word; }
+  th { background: #f3f4f6; font-weight: 600; }
+  .totals { margin-top: 8px; font-weight: 700; font-size: 10px; text-align: center; }
 </style></head>
 <body>
   <h1>FLASHA — ملخص مبيعات اليوم</h1>
@@ -501,7 +462,7 @@ export function printDailySalesReceipt(
     @page { margin: 0; size: 80mm auto; }
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
-      font-family: system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
+      font-family: "Tajawal", system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
       background: #fff;
       color: #000;
       font-size: 11px;
@@ -572,6 +533,8 @@ export function printSaleInvoice(sale: SaleForPrint, employeeName?: string) {
   );
 
   const logoUrl = getInvoiceLogoUrl();
+  const itemCount = (sale.items || []).length;
+  const compact = itemCount > 40;
   const printContent = `
     <!DOCTYPE html>
     <html dir="rtl" lang="ar">
@@ -582,7 +545,7 @@ export function printSaleInvoice(sale: SaleForPrint, employeeName?: string) {
         @page { margin: 0; size: 80mm auto; }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-          font-family: system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
+          font-family: "Tajawal", system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
           background: #fff;
           color: #000;
           font-size: 11px;
@@ -642,10 +605,17 @@ export function printSaleInvoice(sale: SaleForPrint, employeeName?: string) {
         .payments-table td { padding: 2px; border-bottom: 1px dotted #ccc; }
         .receipt-footer { text-align: center; padding-top: 8px; font-size: 10px; color: #555; }
         .receipt-footer .copy { font-size: 9px; color: #999; margin-top: 4px; }
+        body.compact-receipt { font-size: 9px; line-height: 1.25; }
+        body.compact-receipt .items-table th,
+        body.compact-receipt .items-table td { padding: 1px 2px; font-size: 8px; }
+        body.compact-receipt .info-table { font-size: 8px; }
+        body.compact-receipt .srow { font-size: 9px; padding: 1px 0; }
+        body.compact-receipt .srow.gtotal { font-size: 12px; }
+        body.compact-receipt .receipt-logo-img { max-height: 40px; }
         @media print { body { padding: 0; } }
       </style>
     </head>
-    <body>
+    <body class="${compact ? "compact-receipt" : ""}">
       <div class="receipt">
         <div class="receipt-header">
           <img class="receipt-logo-img" src="${logoUrl}" alt="FLASHA" />
@@ -834,7 +804,7 @@ export function printCustomerStatement(statement: CustomerStatementForPrint): vo
     @page { margin: 0; size: 80mm auto; }
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
-      font-family: system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
+      font-family: "Tajawal", system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
       background: #fff; color: #000;
       font-size: 10px; line-height: 1.35;
       padding: 8px 0; width: 80mm; margin: 0 auto;

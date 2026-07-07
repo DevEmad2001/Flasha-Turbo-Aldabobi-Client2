@@ -20,7 +20,7 @@ import { getDailySalesSummary, getDailySales } from "@/api/sales";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
-import { mapApiSaleToPrint, printDailySalesReport, printDailySalesReceipt, printSaleInvoice } from "@/lib/printSaleInvoice";
+import { printApiSaleInvoice, printDailySalesReport, printDailySalesReceipt } from "@/lib/printSaleInvoice";
 import {
   Table,
   TableBody,
@@ -99,7 +99,10 @@ export default function DailySalesSummary() {
 
   const handlePrint = (sale: (typeof sales)[number]) => {
     const employeeName = sale.employeeName || user?.name || "—";
-    printSaleInvoice(mapApiSaleToPrint(sale as Record<string, unknown>), employeeName);
+    printApiSaleInvoice(sale as Record<string, unknown>, {
+      employeeName,
+      language: isRTL ? "ar" : "en",
+    });
   };
 
   const handlePrintDayReport = () => {

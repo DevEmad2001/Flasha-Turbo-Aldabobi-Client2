@@ -57,7 +57,7 @@ import {
   returnedQtyByInvoiceFromReturns,
 } from "@/lib/saleReturnsAdjust";
 import { formatPaymentBreakdownDisplay, payMethodLabelAr } from "@/lib/splitPaymentDisplay";
-import { printSaleInvoice, mapApiSaleToPrint } from "@/lib/printSaleInvoice";
+import { printApiSaleInvoice } from "@/lib/printSaleInvoice";
 
 /** حقول ربط فاتورة بمرتجع — قد تصل من SQL Server بأحرف مختلفة */
 function pickSaleReissueField(
@@ -1647,10 +1647,11 @@ export default function Sales() {
             price: it.sellingPrice,
           })),
         };
-    const printData = mapApiSaleToPrint(printBase as Record<string, unknown>);
-    printData.paymentType = sale.paymentType;
-    if (sale.notes) printData.notes = sale.notes;
-    printSaleInvoice(printData, sale.employeeName);
+    printApiSaleInvoice(printBase as Record<string, unknown>, {
+      employeeName: sale.employeeName,
+      paymentTypeLabel: sale.paymentType,
+      notes: sale.notes,
+    });
   };
 
   const openCompleteSuspendedDialog = () => {
