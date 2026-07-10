@@ -1,8 +1,7 @@
 import { toast } from "sonner";
 import { formatPaymentBreakdownDisplay, payMethodLabelAr, payMethodLabelEn } from "./splitPaymentDisplay";
-import { shouldUseDirectPrint, sendDirectPrintFromPng, tryBluetoothThermalPrint, isMobileThermalPrintContext, isWebBluetoothSupported, getDirectPrintSettings } from "./directPrint";
+import { getDirectPrintSettings } from "./directPrint";
 import {
-  buildImagePrintHtml,
   dataUrlToBlobUrl,
   htmlToPngDataUrl,
   isThermalReceiptHtml,
@@ -123,11 +122,27 @@ function printPngViaMainWindow(blobUrl: string, thermal: boolean, paperWidthMm: 
 
     const printRoot = document.createElement("div");
     printRoot.id = PRINT_ROOT_ID;
-    printRoot.setAttribute("aria-hidden", "true");
+
+    const title = document.createElement("div");
+    title.className = "flasha-print-title";
+    title.textContent = "معاينة الفاتورة";
+
+    const toolbar = document.createElement("div");
+    toolbar.className = "flasha-print-toolbar";
+    const printButton = document.createElement("button");
+    printButton.type = "button";
+    printButton.textContent = "اطبع الفاتورة";
+    printButton.disabled = true;
+    const closeButton = document.createElement("button");
+    closeButton.type = "button";
+    closeButton.textContent = "إغلاق";
+    toolbar.append(printButton, closeButton);
 
     const img = document.createElement("img");
     img.alt = "receipt";
     img.style.cssText = `display:block;width:${imgWidth};height:auto;`;
+    printRoot.appendChild(title);
+    printRoot.appendChild(toolbar);
     printRoot.appendChild(img);
 
     const printStyle = document.createElement("style");
@@ -155,17 +170,68 @@ function printPngViaMainWindow(blobUrl: string, thermal: boolean, paperWidthMm: 
           max-width: 100% !important;
           height: auto !important;
         }
+        #${PRINT_ROOT_ID} .flasha-print-toolbar {
+          display: none !important;
+        }
+        #${PRINT_ROOT_ID} .flasha-print-title {
+          display: none !important;
+        }
       }
       @media screen {
         #${PRINT_ROOT_ID} {
           position: fixed !important;
-          left: -9999px !important;
+          inset: 0 !important;
+          left: 0 !important;
           top: 0 !important;
-          width: 1px !important;
-          height: 1px !important;
-          overflow: hidden !important;
-          opacity: 0 !important;
-          pointer-events: none !important;
+          z-index: 2147483647 !important;
+          width: 100vw !important;
+          height: 100vh !important;
+          overflow: auto !important;
+          opacity: 1 !important;
+          pointer-events: auto !important;
+          background: #f3f4f6 !important;
+          padding: 12px !important;
+          display: flex !important;
+          flex-direction: column !important;
+          align-items: center !important;
+          gap: 12px !important;
+        }
+        #${PRINT_ROOT_ID} .flasha-print-title {
+          width: min(520px, 100%) !important;
+          color: #111827 !important;
+          font: 700 18px system-ui, "Segoe UI", Tahoma, Arial, sans-serif !important;
+          text-align: center !important;
+        }
+        #${PRINT_ROOT_ID} .flasha-print-toolbar {
+          position: sticky !important;
+          top: 0 !important;
+          z-index: 1 !important;
+          display: flex !important;
+          justify-content: center !important;
+          gap: 8px !important;
+          width: 100% !important;
+          padding: 8px !important;
+          background: rgba(243, 244, 246, 0.95) !important;
+        }
+        #${PRINT_ROOT_ID} .flasha-print-toolbar button {
+          min-width: 92px !important;
+          border: 1px solid #d1d5db !important;
+          border-radius: 6px !important;
+          background: #111827 !important;
+          color: #fff !important;
+          font: 600 14px system-ui, sans-serif !important;
+          padding: 10px 14px !important;
+        }
+        #${PRINT_ROOT_ID} .flasha-print-toolbar button + button {
+          background: #fff !important;
+          color: #111827 !important;
+        }
+        #${PRINT_ROOT_ID} img {
+          background: #fff !important;
+          width: ${imgWidth} !important;
+          max-width: calc(100vw - 24px) !important;
+          height: auto !important;
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16) !important;
         }
       }
     `;
@@ -183,15 +249,23 @@ function printPngViaMainWindow(blobUrl: string, thermal: boolean, paperWidthMm: 
       }
     };
 
-    window.addEventListener("afterprint", () => setTimeout(cleanup, 500), { once: true });
+    window.addEventListener("afterprint", () => {
+      printButton.disabled = false;
+    });
+    printButton.addEventListener("click", () => {
+      printButton.disabled = true;
+      window.focus();
+      window.print();
+      setTimeout(() => {
+        printButton.disabled = false;
+      }, 1000);
+    });
+    closeButton.addEventListener("click", cleanup);
 
     img.src = blobUrl;
     void waitForImageElement(img)
       .then(() => {
-        setTimeout(() => {
-          window.focus();
-          window.print();
-        }, 300);
+        printButton.disabled = false;
       })
       .catch(() => cleanup());
   } catch {
@@ -211,18 +285,6 @@ async function printPngReceipt(pngDataUrl: string, thermal: boolean, paperWidthM
     }
   };
   setTimeout(revokeLater, 120_000);
-
-  const mobile = isIOSDevice() || isMobilePrintDevice();
-  const officeFit = thermal && !mobile;
-
-  if (mobile) {
-    printPngViaMainWindow(blobUrl, thermal, paperWidthMm, revokeLater);
-    return;
-  }
-
-  const html = buildImagePrintHtml(blobUrl, thermal, officeFit, paperWidthMm);
-  const prepared = preparePrintHtml(html);
-  if (openPrintBlob(prepared)) return;
 
   printPngViaMainWindow(blobUrl, thermal, paperWidthMm, revokeLater);
 }
@@ -247,35 +309,10 @@ export function openPrintDocument(html: string): void {
 
 async function openPrintDocumentAsImage(html: string): Promise<void> {
   const thermal = isThermalReceiptHtml(html);
-  const paperWidthMm = getDirectPrintSettings().paperWidthMm;
+  const directPrintSettings = getDirectPrintSettings();
+  const paperWidthMm = directPrintSettings.paperWidthMm;
   const pngDataUrl = await htmlToPngDataUrl(html, thermal ? paperWidthMm : 80);
   await validateReceiptPng(pngDataUrl);
-
-  const mobile = isMobileThermalPrintContext();
-
-  // Thermal receipts: prefer Web Bluetooth ESC/POS raster (Arabic-safe, no driver app).
-  if (thermal) {
-    if (isWebBluetoothSupported() && getDirectPrintSettings().connectionType !== "system") {
-      const sent = await tryBluetoothThermalPrint(pngDataUrl);
-      if (sent) {
-        toast.success("تم إرسال الفاتورة للطابعة");
-        return;
-      }
-      if (mobile) {
-        throw new Error(
-          "يجب ربط الطابعة الحرارية 80mm بالبلوتوث.\nالإعدادات → الطباعة المباشرة → ربط الطابعة (Chrome مطلوب)"
-        );
-      }
-    } else if (mobile) {
-      throw new Error("استخدم Chrome على الجوال واربط الطابعة الحرارية من الإعدادات");
-    }
-  }
-
-  if (shouldUseDirectPrint()) {
-    await sendDirectPrintFromPng(pngDataUrl);
-    toast.success("تم إرسال الفاتورة للطابعة");
-    return;
-  }
 
   await printPngReceipt(pngDataUrl, thermal, paperWidthMm);
 }

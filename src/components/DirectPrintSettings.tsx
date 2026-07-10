@@ -23,7 +23,7 @@ import {
   getDirectPrintSettings,
   isPrinterConnected,
   isWebBluetoothSupported,
-  printDirectTestReceipt,
+  printDirectTestInvoice,
   saveDirectPrintSettings,
 } from "@/lib/directPrint";
 
@@ -114,10 +114,10 @@ export function DirectPrintSettingsCard() {
     }
     setTesting(true);
     try {
-      await printDirectTestReceipt(language === "ar" ? "ar" : "en");
-      toast.success(t("تم إرسال طباعة الاختبار", "Test print sent"));
+      await printDirectTestInvoice(language === "ar" ? "ar" : "en");
+      toast.success(t("تم إرسال فاتورة الاختبار للطابعة", "Test invoice sent to printer"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("فشلت طباعة الاختبار", "Test print failed"));
+      toast.error(err instanceof Error ? err.message : t("فشل اختبار الطابعة", "Printer test failed"));
     } finally {
       setTesting(false);
     }
@@ -132,7 +132,7 @@ export function DirectPrintSettingsCard() {
     t("شغّل الطابعة وفعّل البلوتوث عليها", "Turn on the printer and enable Bluetooth"),
     t("افتح النظام من Chrome (جوال أو كمبيوتر)", "Open the app in Chrome (phone or PC)"),
     t("اختر «بلوتوث حراري» واضغط «ربط الطابعة»", "Select Thermal Bluetooth and tap Connect printer"),
-    t("اضبط عرض الورق 80 mm ثم «طباعة اختبار»", "Set paper width to 80 mm then Test print"),
+    t("اضبط عرض الورق 58/80 mm ثم اضغط «اختبار الطابعة»", "Set paper width to 58/80 mm then Test printer"),
     t("اطبع من أي صفحة: مبيعات، POS، عملاء، ملخص يومي", "Print from any page: Sales, POS, Customers, daily summary"),
   ];
 
@@ -277,12 +277,18 @@ export function DirectPrintSettingsCard() {
           type="button"
           variant="outline"
           className="gap-2"
-          disabled={testing}
+          disabled={testing || settings.connectionType !== "bluetooth" || !isPrinterConnected()}
           onClick={() => void handleTestPrint()}
         >
           {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-          {t("طباعة اختبار", "Test print")}
+          {t("اختبار الطابعة", "Test printer")}
         </Button>
+        <p className="text-xs text-muted-foreground">
+          {t(
+            "ينشئ النظام فاتورة تجريبية كصورة ثم يرسلها مباشرة للطابعة المربوطة حالياً.",
+            "The system creates a sample invoice image and sends it directly to the currently connected printer."
+          )}
+        </p>
       </CardContent>
     </Card>
   );

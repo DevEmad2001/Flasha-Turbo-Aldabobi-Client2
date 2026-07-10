@@ -332,6 +332,104 @@ export async function sendDirectPrintFromPng(pngDataUrl: string): Promise<void> 
   await writeEscPos(concatBytes(...tail));
 }
 
+function buildDirectTestInvoiceHtml(isAr: boolean, paperWidthMm: PaperWidthMm): string {
+  const now = new Date().toLocaleString(isAr ? "ar-EG" : "en-US");
+  const rows = isAr
+    ? [
+        { name: "منتج تجريبي 1", qty: 1, price: 3.5 },
+        { name: "منتج تجريبي 2", qty: 2, price: 1.25 },
+      ]
+    : [
+        { name: "Test product 1", qty: 1, price: 3.5 },
+        { name: "Test product 2", qty: 2, price: 1.25 },
+      ];
+  const subtotal = rows.reduce((sum, row) => sum + row.qty * row.price, 0);
+  const discount = 0.5;
+  const total = subtotal - discount;
+  const money = (n: number) => n.toFixed(2);
+
+  return `<!DOCTYPE html>
+<html dir="${isAr ? "rtl" : "ltr"}" lang="${isAr ? "ar" : "en"}">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    @page { margin: 0; size: ${paperWidthMm}mm auto; }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: "Tajawal", system-ui, "Segoe UI", Tahoma, Arial, sans-serif;
+      background: #fff; color: #000;
+      font-size: ${paperWidthMm === 58 ? 10 : 11}px; line-height: 1.45;
+      width: ${paperWidthMm}mm; padding: ${paperWidthMm === 58 ? 6 : 8}px;
+    }
+    .brand { text-align: center; font-weight: 800; font-size: ${paperWidthMm === 58 ? 16 : 18}px; letter-spacing: 0; }
+    .sub { text-align: center; font-size: ${paperWidthMm === 58 ? 9 : 10}px; color: #555; margin-top: 2px; }
+    .title { text-align: center; font-weight: 700; font-size: ${paperWidthMm === 58 ? 12 : 14}px; margin: 7px 0 5px; }
+    .dash { border: none; border-top: 1px dashed #000; margin: 6px 0; }
+    .line, .total-row { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+    .label { color: #333; }
+    table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+    th, td { padding: 3px 1px; border-bottom: 1px dotted #999; vertical-align: top; }
+    th { font-weight: 700; font-size: ${paperWidthMm === 58 ? 9 : 10}px; }
+    .name { width: 45%; }
+    .num { text-align: center; white-space: nowrap; }
+    .money { text-align: ${isAr ? "left" : "right"}; white-space: nowrap; }
+    .total-row.grand { font-weight: 800; font-size: ${paperWidthMm === 58 ? 13 : 15}px; padding-top: 5px; }
+    .ok { text-align: center; font-weight: 700; margin-top: 8px; }
+    .hint { text-align: center; color: #555; font-size: ${paperWidthMm === 58 ? 8 : 9}px; margin-top: 3px; }
+  </style>
+</head>
+<body>
+  <div class="brand">FLASHA</div>
+  <div class="sub">Turbo ERP System - ${paperWidthMm}mm</div>
+  <hr class="dash" />
+  <div class="title">${isAr ? "فاتورة اختبار الطابعة" : "Printer Test Invoice"}</div>
+  <div class="line"><span class="label">${isAr ? "رقم الفاتورة" : "Invoice No."}</span><span>TEST-001</span></div>
+  <div class="line"><span class="label">${isAr ? "التاريخ" : "Date"}</span><span>${now}</span></div>
+  <div class="line"><span class="label">${isAr ? "العميل" : "Customer"}</span><span>${isAr ? "عميل تجريبي" : "Test customer"}</span></div>
+  <hr class="dash" />
+  <table>
+    <thead>
+      <tr>
+        <th class="name">${isAr ? "الصنف" : "Item"}</th>
+        <th class="num">${isAr ? "كمية" : "Qty"}</th>
+        <th class="money">${isAr ? "سعر" : "Price"}</th>
+        <th class="money">${isAr ? "إجمالي" : "Total"}</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rows
+        .map(
+          (row) => `<tr>
+            <td class="name">${row.name}</td>
+            <td class="num">${row.qty}</td>
+            <td class="money">${money(row.price)}</td>
+            <td class="money">${money(row.qty * row.price)}</td>
+          </tr>`
+        )
+        .join("")}
+    </tbody>
+  </table>
+  <hr class="dash" />
+  <div class="total-row"><span>${isAr ? "المجموع" : "Subtotal"}</span><span>${money(subtotal)}</span></div>
+  <div class="total-row"><span>${isAr ? "الخصم" : "Discount"}</span><span>${money(discount)}</span></div>
+  <div class="total-row grand"><span>${isAr ? "الصافي" : "Net total"}</span><span>${money(total)}</span></div>
+  <hr class="dash" />
+  <div class="line"><span>${isAr ? "طريقة الدفع" : "Payment"}</span><span>${isAr ? "نقدي" : "Cash"}</span></div>
+  <div class="ok">${isAr ? "اختبار الطباعة المباشرة ناجح" : "Direct printer test invoice"}</div>
+  <div class="hint">${isAr ? "هذه فاتورة تجريبية وليست عملية بيع" : "This is a test invoice, not a real sale"}</div>
+</body>
+</html>`;
+}
+
+/** Test invoice via PNG raster - Arabic-safe on Chinese thermal printers. */
+export async function printDirectTestInvoice(language: "ar" | "en"): Promise<void> {
+  const settings = getDirectPrintSettings();
+  const isAr = language === "ar";
+  const html = buildDirectTestInvoiceHtml(isAr, settings.paperWidthMm);
+  const pngDataUrl = await htmlToPngDataUrl(html, settings.paperWidthMm);
+  await sendDirectPrintFromPng(pngDataUrl);
+}
+
 function buildDirectTestReceiptHtml(isAr: boolean, paperWidthMm: PaperWidthMm): string {
   const now = new Date().toLocaleString(isAr ? "ar-EG" : "en-US");
   const title = isAr ? "طباعة اختبار" : "Test print";

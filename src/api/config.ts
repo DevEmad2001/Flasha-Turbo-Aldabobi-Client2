@@ -2,11 +2,21 @@
 export const getApiBaseUrl = (): string => {
   // 1. Optional explicit URL (e.g. CI). Empty string = treat as unset so PWA/mobile use same-origin /api.
   const envUrl = import.meta.env.VITE_API_URL;
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
   if (envUrl != null && String(envUrl).trim() !== '') {
-    return String(envUrl).replace(/\/+$/, '');
+    const configuredUrl = String(envUrl).trim().replace(/\/+$/, '');
+    const isLanPage =
+      currentHost !== '' &&
+      currentHost !== 'localhost' &&
+      currentHost !== '127.0.0.1' &&
+      currentHost !== '::1';
+    if (isLanPage && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(configuredUrl)) {
+      return '/api';
+    }
+    return configuredUrl;
   }
   // 2. Local dev: direct backend (avoid baking localhost into production builds — breaks PWA on phones)
-  if (typeof window !== 'undefined' && window.location.hostname === 'localhost') {
+  if (currentHost === 'localhost') {
     return 'http://localhost:3001';
   }
   // 3. Production / PWA / LAN: same origin (Nginx + flasha-web proxy /api → API)

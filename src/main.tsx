@@ -8,7 +8,14 @@ import { registerSW } from "virtual:pwa-register";
 import { installApiAuthorization } from "./api/config";
 import { applyAppBrandingIcons } from "./lib/appLogo";
 
-registerSW({ immediate: true });
+if (import.meta.env.PROD) {
+  registerSW({ immediate: true });
+} else if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.getRegistrations().then((registrations) => {
+    registrations.forEach((registration) => void registration.unregister());
+  });
+}
+
 installApiAuthorization();
 
 applyAppBrandingIcons();
