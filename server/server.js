@@ -84,10 +84,23 @@ const corsOptions = {
 app.use(cors(corsOptions));
 // Explicit preflight handler (some environments need this)
 app.options('*', cors(corsOptions));
+app.use((req, res, next) => {
+  if (req.url === '/api') req.url = '/';
+  else if (req.url.startsWith('/api/')) req.url = req.url.slice(4);
+  next();
+});
 app.use(bodyParser.json({ limit: '25mb' }));
 app.use(bodyParser.urlencoded({ limit: '25mb', extended: true }));
 app.use(createAccessControlMiddleware(db));
 app.use(enforceActorIdentity);
+
+app.get('/', (req, res) => {
+  res.json({
+    ok: true,
+    service: 'flasha-backend',
+    dialect: dbDialect,
+  });
+});
 
 // Seed route for demo/test data
 const { runSeed } = require('./seed');
